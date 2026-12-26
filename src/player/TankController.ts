@@ -50,7 +50,7 @@ export class TankController {
         // Proportional near the goal, so the hull settles without wobbling.
         wantTurn = clamp(off * 9, -P.arcadeTurnRate, P.arcadeTurnRate);
         // Slow down for sharp turns, but always keep rolling.
-        throttle = Math.max(0.3, Math.cos(off));
+        throttle = Math.max(0.3, Math.cos(off)) * Math.min(1, Math.hypot(ix, iz));
       } else {
         wantTurn = 0;
         throttle = 0;

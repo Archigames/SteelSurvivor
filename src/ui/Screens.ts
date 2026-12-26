@@ -1,4 +1,3 @@
-import type { SteeringMode } from '../game/GameConfig';
 import type { GameState } from '../game/GameState';
 import { formatTime, type RunStats } from '../progression/RunStats';
 import type { FrameReport } from '../utils/Performance';
@@ -8,7 +7,6 @@ export interface ScreenActions {
   start(): void;
   resume(): void;
   restart(): void;
-  toggleSteering(): void;
 }
 
 export interface BenchmarkResult extends FrameReport {
@@ -24,7 +22,6 @@ const key = (k: string) => h('kbd', '', k);
 /** Start, pause, game-over and performance-result screens. */
 export class Screens {
   readonly root = h('div', 'screens');
-  private readonly steeringLabels: HTMLElement[] = [];
   private readonly menu: HTMLElement;
   private readonly pause: HTMLElement;
   private readonly over: HTMLElement;
@@ -33,20 +30,18 @@ export class Screens {
   private readonly resultStats = h('dl', 'stats');
   private showingResult = false;
 
-  constructor(private readonly actions: ScreenActions) {
+  constructor(actions: ScreenActions) {
     this.menu = h('section', 'screen menu', [
       h('div', 'menu-body', [
         h('h1', '', 'IRON SWARM'),
         h('p', 'lead', 'You are the tank. Every weapon you find gets bolted on.'),
         button('Start run', 'primary', () => actions.start()),
-        this.steeringButton(),
         this.controls(),
       ]),
     ]);
     this.pause = this.panel('Paused', [
       button('Resume', 'primary', () => actions.resume()),
       button('Restart run', '', () => actions.restart()),
-      this.steeringButton(),
       this.controls(),
     ]);
     this.over = this.panel('Tank destroyed', [this.overStats, button('Restart run', 'primary', () => actions.restart())]);
@@ -59,12 +54,6 @@ export class Screens {
     return h('section', 'screen', [h('div', 'panel', [h('h2', '', title), ...content])]);
   }
 
-  private steeringButton(): HTMLElement {
-    const b = button('', 'steering', () => this.actions.toggleSteering());
-    this.steeringLabels.push(b);
-    return b;
-  }
-
   private controls(): HTMLElement {
     const row = (keys: string[], text: string) => h('li', '', [h('span', '', keys.map(key)), h('em', '', text)]);
     return h('ul', 'controls', [
@@ -72,15 +61,15 @@ export class Screens {
       row(['Space'], 'Dash'),
       row(['1', '–', '7'], 'Add or upgrade a weapon'),
       row(['T'], 'Test bench'),
-      row(['M'], 'Switch steering'),
       row(['F'], 'Performance readout'),
       row(['Esc', 'P'], 'Pause'),
+      row(['Controller'], 'Left stick drives, A dashes, Start pauses'),
     ]);
   }
 
-  setSteering(mode: SteeringMode): void {
-    for (const l of this.steeringLabels)
-      l.textContent = mode === 'tank' ? 'Steering: tank (A and D turn the hull)' : 'Steering: arcade (drive where you press)';
+  /** Presses the main button of the visible screen, for controllers. */
+  pressPrimary(): void {
+    this.root.querySelector<HTMLButtonElement>('.screen:not([hidden]) .primary')?.click();
   }
 
   show(state: GameState): void {

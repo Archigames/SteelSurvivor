@@ -12,7 +12,7 @@
 ## Phase 1: foundation (done)
 
 Start screen, arena with props and a visible boundary wall, tank with moving tracks, follow camera,
-tank and arcade steering, dash, pause.
+tank steering on the keyboard, arcade steering on a controller, dash, pause.
 
 ## Phase 2: combat (done)
 
@@ -33,7 +33,9 @@ Six hardpoints, six weapons with three ranks each, attach and upgrade animations
 
 ## Known limits
 
-- Frame rate has not been measured on a real graphics card. Use the performance test in the test bench.
+- The performance test ran at 240 FPS on a Radeon RX 6950 XT (1653 × 1214, 200 enemies, slowest 1% at 233 FPS).
+  Weaker graphics cards have not been measured.
+- Controller support was checked with a simulated gamepad only.
 - No sound yet (phase 6).
 - Balance is provisional until level-ups set the pace of upgrades.
 - At 15:00 a message marks where the boss will arrive. The run carries on, so it cannot be won yet.

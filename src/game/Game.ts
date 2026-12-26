@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { MAX_RANK, MOUNTED_WEAPONS, RUN, type SteeringMode, type WeaponId } from './GameConfig';
+import { MAX_RANK, MOUNTED_WEAPONS, RUN, type WeaponId } from './GameConfig';
 import { StateController, type GameState } from './GameState';
 import { CollisionWorld } from './CollisionWorld';
 import { DifficultyDirector } from './DifficultyDirector';
+import { Controller } from './Controller';
 import { Input } from './Input';
 import { Tank } from '../player/Tank';
 import type { DriveInput } from '../player/TankController';
@@ -28,7 +29,6 @@ import { FrameRecorder } from '../utils/Performance';
 const MAX_FRAME = 0.1;
 const MAX_STEP = 1 / 30;
 const BENCHMARK = { warmup: 5, duration: 20 };
-const STEERING_KEY = 'iron-swarm-steering';
 const SUN = new THREE.Vector3(-22, 42, 16);
 
 export class Game {
@@ -50,6 +50,7 @@ export class Game {
   private readonly enemyRenderer: EnemyRenderer;
   private readonly sun = new THREE.DirectionalLight(0xffe9c4, 3.1);
   private readonly input: Input;
+  private readonly controller = new Controller();
   private readonly hud = new HUD();
   private readonly screens: Screens;
   private readonly bench: TestBench;
@@ -57,7 +58,6 @@ export class Game {
   private readonly recorder = new FrameRecorder();
   private readonly drive: DriveInput = { forward: 0, right: 0, dash: false };
   private readonly weaponContext: WeaponContext;
-  private steering: SteeringMode = 'tank';
   private lastFrame = 0;
   private wallNotice = 0;
   private bossNotice = false;
@@ -98,7 +98,6 @@ export class Game {
       start: () => this.startRun(),
       resume: () => this.state.set('PLAYING'),
       restart: () => this.startRun(),
-      toggleSteering: () => this.toggleSteering(),
     });
     this.bench = new TestBench({
       acquire: (id) => this.acquire(id),
@@ -115,7 +114,6 @@ export class Game {
     this.readout.hidden = true;
     ui.append(this.hud.root, this.bench.root, this.readout, this.screens.root);
     this.input = new Input((code) => this.onKey(code), (z) => this.rig.addZoom(z));
-    this.setSteering(this.loadSteering());
 
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => {
@@ -158,30 +156,6 @@ export class Game {
     this.rig.resize(w / hgt);
     const pixels = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
     this.effects.setPointScale(pixels / (2 * Math.tan(THREE.MathUtils.degToRad(this.rig.camera.fov / 2))));
-  }
-
-  private loadSteering(): SteeringMode {
-    try {
-      return localStorage.getItem(STEERING_KEY) === 'arcade' ? 'arcade' : 'tank';
-    } catch {
-      return 'tank';
-    }
-  }
-
-  private setSteering(mode: SteeringMode): void {
-    this.steering = mode;
-    this.tank.steering = mode;
-    this.screens.setSteering(mode);
-    try {
-      localStorage.setItem(STEERING_KEY, mode);
-    } catch {
-      // Storage can be blocked in embedded pages. The choice then lasts one visit.
-    }
-  }
-
-  private toggleSteering(): void {
-    this.setSteering(this.steering === 'tank' ? 'arcade' : 'tank');
-    if (this.state.is('PLAYING')) this.hud.message(this.steering === 'tank' ? 'Tank steering' : 'Arcade steering');
   }
 
   /* ------------------------------- flow -------------------------------- */
@@ -272,7 +246,6 @@ export class Game {
       else if (playing) this.state.set('PAUSED');
       else if (this.state.is('PAUSED')) this.state.set('PLAYING');
     } else if (code === 'KeyF') this.readout.hidden = !this.readout.hidden;
-    else if (code === 'KeyM') this.toggleSteering();
     else if (code === 'KeyT') this.bench.root.classList.toggle('open');
     else if (playing && this.benchTime < 0) {
       const n = /^(?:Digit|Numpad)([1-7])$/.exec(code);
@@ -311,6 +284,7 @@ export class Game {
     const gap = Math.max(0, now - this.lastFrame);
     this.lastFrame = now;
     const start = performance.now();
+    this.readController();
     this.advance(Math.min(gap / 1000, MAX_FRAME));
     this.render();
     const work = performance.now() - start;
@@ -347,18 +321,39 @@ export class Game {
     this.bench.update(this.weapons);
   }
 
+  private readController(): void {
+    const pad = this.controller;
+    pad.poll();
+    if (pad.startPressed) this.onKey('Escape');
+    else if (pad.aPressed && !this.state.is('PLAYING')) {
+      this.screens.pressPrimary();
+      // That press chose a button, so it must not also dash.
+      pad.aPressed = false;
+    }
+  }
+
   private readDrive(): DriveInput {
     const d = this.drive;
     if (this.benchTime >= 0) {
       // The test drives a wide circle, so every run measures the same thing.
       d.forward = 1;
-      d.right = this.steering === 'tank' ? 0.35 : Math.sin(this.stats.time * 0.8);
+      d.right = 0.35;
       d.dash = false;
-      if (this.steering === 'arcade') d.forward = Math.cos(this.stats.time * 0.8);
+      this.tank.steering = 'tank';
+    } else if (this.controller.driving) {
+      // Pushing a stick where you want to go suits arcade steering.
+      this.tank.steering = 'arcade';
+      d.forward = this.controller.forward;
+      d.right = this.controller.right;
     } else {
+      this.tank.steering = 'tank';
       d.forward = this.input.forward;
       d.right = this.input.right;
-      d.dash = this.input.takeDash();
+    }
+    if (this.benchTime < 0) {
+      const key = this.input.takeDash();
+      d.dash = key || this.controller.aPressed;
+      this.controller.aPressed = false;
     }
     return d;
   }
