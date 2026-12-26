@@ -27,10 +27,12 @@ npm test         # mount-fit, weapon, enemy and driving tests
 | 1 to 6 | Add or upgrade a weapon |
 | 7 | Upgrade the main cannon |
 | T | Test bench |
-| M | Switch between tank and arcade steering |
 | F | Performance readout |
 | Mouse wheel | Zoom |
 | Esc or P | Pause |
+
+With a controller: left stick or D-pad drives, A dashes and confirms, Start pauses. The keyboard uses tank
+steering, and the controller uses arcade steering: the tank heads where you push the stick.
 
 Keys 1 to 7 and the test bench stand in for level-ups until phase 4.
 
