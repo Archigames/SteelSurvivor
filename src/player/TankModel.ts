@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { DECK_HEIGHT, HARDPOINTS } from '../game/GameConfig';
-import { ModelBuilder, chamferBox, profileX, solidMaterial, tubeY, tubeZ } from '../render/ModelBuilder';
+import { DECK_HEIGHT, HARDPOINTS, type VehicleUpgradeId } from '../game/GameConfig';
+import { ModelBuilder, chamferBox, disposeGeometries, profileX, solidMaterial, tubeY, tubeZ } from '../render/ModelBuilder';
+import { buildUpgradeModel } from './UpgradeModels';
 
 const OLIVE = 0x66743f;
 const OLIVE_LIGHT = 0x7d8b4e;
@@ -26,6 +27,7 @@ export class TankModel {
   readonly chassis = new THREE.Group();
   readonly turretMount = new THREE.Group();
   readonly hardpoints: THREE.Group[] = [];
+  private readonly fittings = new Map<VehicleUpgradeId, THREE.Group>();
   private readonly covers: THREE.Object3D[] = [];
 
   private readonly links: THREE.InstancedMesh;
@@ -93,6 +95,21 @@ export class TankModel {
 
   setOccupied(index: number, occupied: boolean): void {
     this.covers[index].visible = !occupied;
+  }
+
+  /** Swaps the visible parts of a vehicle upgrade. Rank 0 removes them. */
+  setUpgrade(id: VehicleUpgradeId, rank: number): void {
+    const old = this.fittings.get(id);
+    if (old) {
+      old.removeFromParent();
+      disposeGeometries(old);
+      this.fittings.delete(id);
+    }
+    if (rank <= 0) return;
+    const parts = buildUpgradeModel(id, rank);
+    parts.name = `upgrade:${id}`;
+    this.fittings.set(id, parts);
+    this.chassis.add(parts);
   }
 
   /** Advances each track by the distance it covered on the ground. */

@@ -11,6 +11,9 @@ export class Controller {
   /** True only on the poll where the button went down. */
   aPressed = false;
   startPressed = false;
+  /** -1 or +1 on the poll where the stick or D-pad was pushed sideways. */
+  step = 0;
+  private lastSide = 0;
   private aHeld = false;
   private startHeld = false;
 
@@ -41,6 +44,9 @@ export class Controller {
     const strength = Math.min(1, Math.max(0, (length - DEAD_ZONE) / (0.95 - DEAD_ZONE)));
     this.right = strength ? (x / length) * strength : 0;
     this.forward = strength ? (y / length) * strength : 0;
+    const side = Math.abs(this.right) > 0.5 ? Math.sign(this.right) : 0;
+    this.step = side !== this.lastSide ? side : 0;
+    this.lastSide = side;
   }
 
   private find(): Gamepad | null {

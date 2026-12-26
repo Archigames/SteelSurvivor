@@ -1,6 +1,8 @@
 import type { EnemyDefinition } from '../game/GameConfig';
 import { ENEMIES } from '../game/GameConfig';
 
+export type EnemyAction = 'move' | 'windup' | 'charge' | 'fuse' | 'volley' | 'slam' | 'barrage';
+
 /** Plain simulation data. Rendering reads it through EnemyRenderer. */
 export class Enemy {
   def: EnemyDefinition = ENEMIES.grunt;
@@ -23,4 +25,18 @@ export class Enemy {
   attackTimer = 0;
   burnTime = 0;
   burnDps = 0;
+  maxHealth = 1;
+  /** Time left with an elite's speed boost. */
+  haste = 0;
+  /** Behavior state: what it is doing, for how much longer, and where. */
+  action: EnemyAction = 'move';
+  actionTime = 0;
+  cooldown = 0;
+  aimX = 0;
+  aimZ = 0;
+  counter = 0;
+  bursts = 0;
+  enraged = false;
+  /** Warning glow while it prepares an attack, 0 to 1. */
+  warn = 0;
 }

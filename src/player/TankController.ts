@@ -1,6 +1,7 @@
 import { PLAYER, type SteeringMode } from '../game/GameConfig';
 import type { CollisionWorld } from '../game/CollisionWorld';
 import { clamp, damp, lerp, moveToward, TAU, wrapAngle, yawTo } from '../utils/MathUtils';
+import { computeStats, noUpgrades, type PlayerStats } from './TankStats';
 
 export interface DriveInput {
   forward: number;
@@ -24,6 +25,7 @@ export class TankController {
   dashTime = 0;
   dashCooldown = 0;
   mode: SteeringMode = 'tank';
+  stats: PlayerStats = computeStats(noUpgrades());
   /** True on frames where the arena wall stopped the tank. */
   atWall = false;
   /** Speed lost to an obstacle this frame, for impact feedback. */
@@ -38,6 +40,10 @@ export class TankController {
   /** Returns true if a dash started. */
   update(input: DriveInput, dt: number, collision: CollisionWorld): boolean {
     const P = PLAYER;
+    const { engine, handling, dashCooldown, dashDuration } = this.stats;
+    const maxForward = P.maxForwardSpeed * engine;
+    const maxReverse = P.maxReverseSpeed * engine;
+    const arcadeTurn = P.arcadeTurnRate * handling;
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     let throttle = input.forward;
     let wantTurn: number;
@@ -48,7 +54,7 @@ export class TankController {
       if (ix || iz) {
         const off = wrapAngle(yawTo(ix, iz) - this.yaw);
         // Proportional near the goal, so the hull settles without wobbling.
-        wantTurn = clamp(off * 9, -P.arcadeTurnRate, P.arcadeTurnRate);
+        wantTurn = clamp(off * 9, -arcadeTurn, arcadeTurn);
         // Slow down for sharp turns, but always keep rolling.
         throttle = Math.max(0.3, Math.cos(off)) * Math.min(1, Math.hypot(ix, iz));
       } else {
@@ -56,8 +62,8 @@ export class TankController {
         throttle = 0;
       }
     } else {
-      const fast = clamp(Math.abs(this.speed) / P.maxForwardSpeed, 0, 1);
-      wantTurn = -input.right * lerp(P.turnRateSlow, P.turnRateFast, fast);
+      const fast = clamp(Math.abs(this.speed) / maxForward, 0, 1);
+      wantTurn = -input.right * lerp(P.turnRateSlow, P.turnRateFast, fast) * handling;
     }
 
     this.turnRate = damp(this.turnRate, wantTurn, P.turnResponse, dt);
@@ -66,8 +72,8 @@ export class TankController {
 
     let started = false;
     if (input.dash && this.dashCooldown <= 0) {
-      this.dashCooldown = P.dashCooldown;
-      this.dashTime = P.dashDuration;
+      this.dashCooldown = dashCooldown;
+      this.dashTime = dashDuration;
       started = true;
     }
 
@@ -77,17 +83,17 @@ export class TankController {
       const direction = throttle < 0 ? -1 : 1;
       this.speed = moveToward(this.speed, P.dashSpeed * direction, 170 * dt);
     } else {
-      const want = throttle > 0 ? throttle * P.maxForwardSpeed : throttle * P.maxReverseSpeed;
+      const want = throttle > 0 ? throttle * maxForward : throttle * maxReverse;
       const reversing = want !== 0 && Math.sign(want) !== Math.sign(this.speed) && Math.abs(this.speed) > 0.2;
-      const over = Math.abs(this.speed) > P.maxForwardSpeed;
-      const rate = over ? 48 : want === 0 ? P.coasting : reversing ? P.braking : P.acceleration;
+      const over = Math.abs(this.speed) > maxForward + 0.01;
+      const rate = over ? 48 : want === 0 ? P.coasting : reversing ? P.braking : P.acceleration * engine;
       this.speed = moveToward(this.speed, want, rate * dt);
     }
     this.acceleration = dt > 0 ? (this.speed - before) / dt : 0;
 
     // Turning leaves part of the old momentum pointing sideways: a short drift.
     const turned = wrapAngle(this.yaw - oldYaw);
-    this.slide = (this.slide + Math.sin(turned) * this.speed) * Math.exp(-P.grip * dt);
+    this.slide = (this.slide + Math.sin(turned) * this.speed) * Math.exp(-P.grip * handling * dt);
 
     const fx = -Math.sin(this.yaw);
     const fz = -Math.cos(this.yaw);

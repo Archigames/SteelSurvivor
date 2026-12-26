@@ -1,9 +1,10 @@
-import { PLAYER, type SteeringMode } from '../game/GameConfig';
+import { PLAYER, VEHICLE_UPGRADE_IDS, type SteeringMode, type VehicleUpgradeId } from '../game/GameConfig';
 import type { CollisionWorld } from '../game/CollisionWorld';
 import { clamp, damp } from '../utils/MathUtils';
 import { rand } from '../utils/Random';
 import type { Effects } from '../world/Effects';
 import { TankController, type DriveInput } from './TankController';
+import { computeStats, noUpgrades, type PlayerStats, type UpgradeRanks } from './TankStats';
 import { TankModel } from './TankModel';
 
 const TRACK_X = 1.72;
@@ -12,8 +13,13 @@ const TRACK_X = 1.72;
 export class Tank {
   readonly model = new TankModel();
   readonly control = new TankController();
+  upgrades: UpgradeRanks = noUpgrades();
+  stats: PlayerStats = computeStats(this.upgrades);
   health = PLAYER.maxHealth;
   invulnerable = 0;
+  private lastHit = 0;
+  /** Seconds of full protection, after a level-up and once the boss is dead. */
+  shield = 0;
   /** Test bench switch. */
   godMode = false;
   private marks = 0;
@@ -29,23 +35,51 @@ export class Tank {
 
   reset(): void {
     this.control.reset();
-    this.health = PLAYER.maxHealth;
-    this.invulnerable = 0;
+    this.upgrades = noUpgrades();
+    for (const id of VEHICLE_UPGRADE_IDS) this.model.setUpgrade(id, 0);
+    this.applyUpgrades();
+    this.health = this.stats.maxHealth;
+    this.invulnerable = this.shield = this.lastHit = 0;
     this.lean = this.roll = this.marks = 0;
     this.syncModel();
   }
 
+  /** Adds one rank. New armor arrives intact. */
+  upgrade(id: VehicleUpgradeId): void {
+    const before = this.stats.maxHealth;
+    this.upgrades[id]++;
+    this.applyUpgrades();
+    this.health += this.stats.maxHealth - before;
+    this.model.setUpgrade(id, this.upgrades[id]);
+  }
+
+  repair(amount: number): void {
+    this.health = Math.min(this.stats.maxHealth, this.health + amount);
+  }
+
+  private applyUpgrades(): void {
+    this.stats = computeStats(this.upgrades);
+    this.control.stats = this.stats;
+  }
+
   /** Returns true if damage was taken. */
   hit(amount: number): boolean {
-    if (this.invulnerable > 0 || this.godMode || this.health <= 0) return false;
-    this.health = Math.max(0, this.health - amount);
-    this.invulnerable = PLAYER.invulnerability;
+    if (this.shield > 0 || this.godMode || this.health <= 0) return false;
+    let taken = amount;
+    if (this.invulnerable > 0) {
+      // A scratch must not protect against a big hit: only the excess counts.
+      taken = amount - this.lastHit;
+      if (taken <= 0) return false;
+    } else this.invulnerable = PLAYER.invulnerability;
+    this.lastHit = amount;
+    this.health = Math.max(0, this.health - taken * this.stats.damageTaken);
     return true;
   }
 
   update(input: DriveInput, dt: number): void {
     const c = this.control;
     this.invulnerable = Math.max(0, this.invulnerable - dt);
+    this.shield = Math.max(0, this.shield - dt);
     const dashed = c.update(input, dt, this.collision);
     const fx = -Math.sin(c.yaw);
     const fz = -Math.cos(c.yaw);
@@ -81,7 +115,7 @@ export class Tank {
     }
 
     // Damage reads on the model: the engine smokes, then burns.
-    const ratio = this.health / PLAYER.maxHealth;
+    const ratio = this.health / this.stats.maxHealth;
     this.smokeTimer -= dt;
     if (ratio < 0.5 && this.health > 0 && this.smokeTimer <= 0) {
       this.smokeTimer = 0.05 + ratio * 0.25;

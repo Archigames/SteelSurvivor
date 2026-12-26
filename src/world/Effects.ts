@@ -20,6 +20,10 @@ export const COLORS = {
   blue: [0.35, 0.7, 1],
   violet: [0.66, 0.4, 1],
   xp: [0.25, 1, 0.7],
+  acid: [0.66, 1, 0.18],
+  crimson: [1, 0.2, 0.28],
+  gold: [1, 0.78, 0.25],
+  danger: [1, 0.16, 0.08],
 } as const satisfies Record<string, RGB>;
 
 const MAX_BEAMS = 260;
@@ -35,6 +39,8 @@ export class Effects {
   private readonly smoke = new ParticleSystem(700, false);
   private readonly scorch = new GroundFx(160, 'scorch', 0.03, 1);
   private readonly tread = new GroundFx(700, 'tread', 0.025, 0);
+  private readonly zones = new GroundFx(48, 'zone', 0.05, 3);
+  private readonly lanes = new GroundFx(16, 'lane', 0.055, 3);
   private readonly rings = new GroundFx(80, 'ring', 0.12, 4);
 
   private readonly beams: THREE.InstancedMesh;
@@ -76,7 +82,7 @@ export class Effects {
       mesh.setColorAt(0, this.color);
     }
     scene.add(
-      this.tread.mesh, this.scorch.mesh, this.rings.mesh,
+      this.tread.mesh, this.scorch.mesh, this.rings.mesh, this.zones.mesh, this.lanes.mesh,
       this.debris, this.smoke.points, this.fire.points, this.beams,
     );
   }
@@ -100,6 +106,8 @@ export class Effects {
     this.scorch.clear();
     this.tread.clear();
     this.rings.clear();
+    this.zones.clear();
+    this.lanes.clear();
     this.beamCount = this.debrisCount = 0;
     this.beams.count = this.debris.count = 0;
     this.trauma = 0;
@@ -110,6 +118,8 @@ export class Effects {
     this.scorch.setTime(this.time);
     this.tread.setTime(this.time);
     this.rings.setTime(this.time);
+    this.zones.setTime(this.time);
+    this.lanes.setTime(this.time);
     this.fire.update(dt);
     this.smoke.update(dt);
     this.updateBeams(dt);
@@ -163,6 +173,16 @@ export class Effects {
     this.rings.add(x, z, 0, from, to, life, alpha, color);
   }
 
+  /** Marks a circle that is about to explode. */
+  warnCircle(x: number, z: number, radius: number, time: number): void {
+    this.zones.add(x, z, 0, radius * 2, radius * 2, time, 0.9, COLORS.danger);
+  }
+
+  /** Marks a lane that starts at (x, z) and runs along `yaw`. */
+  warnLane(x: number, z: number, yaw: number, width: number, length: number, time: number): void {
+    this.lanes.add(x - (Math.sin(yaw) * length) / 2, z - (Math.cos(yaw) * length) / 2, yaw, width, length, time, 0.9, COLORS.danger);
+  }
+
   trackMark(x: number, z: number, yaw: number, width: number): void {
     this.tread.add(x, z, yaw, width, 0.2, 14, 0.42, COLORS.tread);
   }
@@ -205,7 +225,7 @@ export class Effects {
 
   breakApart(x: number, z: number, color: number, vx: number, vz: number, scale: number): void {
     this.color.set(color);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < Math.min(26, 4 + scale * 3); i++) {
       if (this.debrisCount >= MAX_DEBRIS) break;
       const d = this.debrisData;
       const o = this.debrisCount++ * D;
@@ -216,7 +236,7 @@ export class Effects {
       d[o + 3] = Math.cos(a) * k + vx; d[o + 4] = rand(3, 7); d[o + 5] = Math.sin(a) * k + vz;
       d[o + 6] = rand(0, 6); d[o + 7] = rand(-12, 12);
       d[o + 8] = 0; d[o + 9] = rand(0.7, 1.2);
-      d[o + 10] = rand(0.16, 0.38) * scale;
+      d[o + 10] = rand(0.16, 0.38) * Math.sqrt(scale);
       d[o + 11] = this.color.r * tone; d[o + 12] = this.color.g * tone; d[o + 13] = this.color.b * tone;
     }
     this.fire.emit(x, 0.8, z, 0, 0, 0, 0.12, 1.6 * scale, 0.6, COLORS.white, COLORS.orange, 0.8);

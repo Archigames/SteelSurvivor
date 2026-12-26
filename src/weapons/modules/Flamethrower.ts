@@ -77,6 +77,7 @@ export class Flamethrower extends Weapon {
     this.tick -= dt;
     if (this.tick > 0) return;
     this.tick += TICK;
+    const rush = ctx.speedRatio > 0.7 ? 1 + (s.rush ?? 0) : 1;
     for (const e of ctx.enemies.query(this.origin.x, this.origin.z, s.range, this.hits)) {
       const ex = e.x - this.origin.x;
       const ez = e.z - this.origin.z;
@@ -85,7 +86,7 @@ export class Flamethrower extends Weapon {
       const slack = Math.atan(e.def.radius / d);
       if (Math.abs(wrapAngle(yawTo(ex, ez) - this.aimYaw)) > s.cone! + slack) continue;
       ctx.enemies.ignite(e, s.burnDps!, s.burnTime!);
-      ctx.enemies.damage(e, s.damage * TICK, dx, dz, 0.5, 0.25);
+      ctx.enemies.damage(e, s.damage * rush * TICK, dx, dz, 0.5, 0.25);
     }
   }
 }

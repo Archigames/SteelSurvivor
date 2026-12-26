@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { MAX_RANK, MOUNTED_WEAPONS, RUN, type WeaponId } from './GameConfig';
+import { BOSS, ELITE, ELITE_TIMES, ENEMIES, MAX_RANK, MAXED_OUT_REPAIR, MOUNTED_WEAPONS, PLAYER, REPAIR, RUN, type WeaponId } from './GameConfig';
 import { StateController, type GameState } from './GameState';
 import { CollisionWorld } from './CollisionWorld';
 import { DifficultyDirector } from './DifficultyDirector';
@@ -10,7 +10,12 @@ import { Tank } from '../player/Tank';
 import type { DriveInput } from '../player/TankController';
 import { EnemyManager } from '../enemies/EnemyManager';
 import { EnemyRenderer } from '../enemies/EnemyRenderer';
+import { EnemyShots } from '../enemies/EnemyShots';
+import { Hazards } from '../enemies/Hazards';
+import { HealthBars } from '../enemies/HealthBars';
 import { EnemySpawner } from '../enemies/EnemySpawner';
+import { ExperienceSystem } from '../progression/ExperienceSystem';
+import { rollChoices, type BuildState, type Choice } from '../progression/UpgradeManager';
 import { Pickups } from '../progression/Pickups';
 import { RunStats } from '../progression/RunStats';
 import { Projectiles } from '../weapons/Projectiles';
@@ -21,6 +26,8 @@ import { CameraRig } from '../world/CameraRig';
 import { Effects } from '../world/Effects';
 import { HUD } from '../ui/HUD';
 import { Screens } from '../ui/Screens';
+import { Thumbnails } from '../ui/Thumbnails';
+import { UpgradeScreen } from '../ui/UpgradeScreen';
 import { BENCH_ORDER, TestBench } from '../ui/TestBench';
 import { h } from '../ui/dom';
 import { FrameRecorder } from '../utils/Performance';
@@ -45,14 +52,17 @@ export class Game {
   readonly spawner: EnemySpawner;
   readonly director = new DifficultyDirector();
   readonly stats = new RunStats();
+  readonly experience = new ExperienceSystem();
   readonly state = new StateController((next, prev) => this.onState(next, prev));
 
   private readonly enemyRenderer: EnemyRenderer;
+  private readonly healthBars: HealthBars;
   private readonly sun = new THREE.DirectionalLight(0xffe9c4, 3.1);
   private readonly input: Input;
   private readonly controller = new Controller();
   private readonly hud = new HUD();
   private readonly screens: Screens;
+  private readonly upgradeScreen: UpgradeScreen;
   private readonly bench: TestBench;
   private readonly readout = h('pre', 'readout');
   private readonly recorder = new FrameRecorder();
@@ -60,7 +70,13 @@ export class Game {
   private readonly weaponContext: WeaponContext;
   private lastFrame = 0;
   private wallNotice = 0;
-  private bossNotice = false;
+  private nextElite = 0;
+  private assaultCalled = false;
+  private bossCalled = false;
+  private bossKilled = false;
+  /** Counts down the boss entrance, then the moment between its death and victory. */
+  private sceneTimer = 0;
+  private clearField = false;
   /** Seconds into the performance test, or -1 when it is not running. */
   private benchTime = -1;
   private benchEnemies = 0;
@@ -81,18 +97,30 @@ export class Game {
     this.tank = new Tank(this.collision, this.effects);
     this.scene.add(this.tank.model.root);
     this.enemies = new EnemyManager(this.collision, this.effects, {
+      onDamaged: (source, amount) => this.stats.addDamage(source, amount),
       onKilled: (e) => {
         this.stats.kills++;
-        this.pickups.drop(e.x, e.z, e.def.xp);
+        if (e.def.id === 'boss') this.onBossKilled(e.x, e.z);
+        else this.dropXp(e.x, e.z, e.def.xp);
+        if (e.def.id === 'elite' && !this.bossKilled) {
+          this.tank.repair(ELITE.repair);
+          this.hud.message(`${e.def.name} destroyed. Armor repaired`, 2.5);
+        }
       },
-      onContact: (e) => this.hurtTank(e.def.damage, e.x, e.z),
-    });
+      onAttack: (amount, x, z) => this.hurtTank(amount, x, z),
+      onRage: (boss) => this.hud.message(`The ${boss.def.name} is enraged`, 3),
+    }, new EnemyShots(this.scene, this.effects), new Hazards(this.effects));
+    this.healthBars = new HealthBars(this.scene, this.rig.camera);
     this.enemyRenderer = new EnemyRenderer(this.scene);
     this.projectiles = new Projectiles(this.scene, this.enemies, this.effects);
     this.weapons = new WeaponManager(this.tank.model);
-    this.pickups = new Pickups(this.scene, this.effects, (xp) => (this.stats.xp += xp));
+    this.pickups = new Pickups(this.scene, this.effects, (xp) => {
+      this.stats.xp += xp;
+      this.experience.add(xp);
+    });
     this.spawner = new EnemySpawner(this.enemies, this.director, this.rig.camera, this.collision);
-    this.weaponContext = { enemies: this.enemies, projectiles: this.projectiles, effects: this.effects, hullYaw: 0 };
+    this.weaponContext = { enemies: this.enemies, projectiles: this.projectiles, effects: this.effects, hullYaw: 0, speedRatio: 0 };
+    this.upgradeScreen = new UpgradeScreen(new Thumbnails(this.renderer, this.scene.environment), (c) => this.choose(c));
 
     this.screens = new Screens({
       start: () => this.startRun(),
@@ -101,6 +129,8 @@ export class Game {
     });
     this.bench = new TestBench({
       acquire: (id) => this.acquire(id),
+      levelUp: () => this.experience.add(this.experience.needed - this.experience.progress),
+      heal: () => this.tank.repair(this.tank.stats.maxHealth),
       maxAll: () => this.maxAll(true),
       stripAll: () => this.weapons.reset(),
       toggleGod: () => (this.tank.godMode = !this.tank.godMode),
@@ -109,10 +139,12 @@ export class Game {
         for (let i = 0; i < 8; i++) this.spawner.spawnPack(5, this.tank.control.x, this.tank.control.z);
       },
       skipMinute: () => (this.stats.time += 60),
+      callElite: () => this.callElite(),
+      callBoss: () => (this.stats.time = Math.max(this.stats.time, RUN.bossSpawnTime)),
       benchmark: () => this.startBenchmark(),
     });
     this.readout.hidden = true;
-    ui.append(this.hud.root, this.bench.root, this.readout, this.screens.root);
+    ui.append(this.hud.root, this.bench.root, this.readout, this.upgradeScreen.root, this.screens.root);
     this.input = new Input((code) => this.onKey(code), (z) => this.rig.addZoom(z));
 
     window.addEventListener('resize', () => this.resize());
@@ -170,6 +202,8 @@ export class Game {
 
   private clearRun(): void {
     this.stats.reset();
+    this.experience.reset();
+    this.upgradeScreen.close();
     this.tank.reset();
     this.tank.godMode = false;
     this.enemies.clear();
@@ -177,13 +211,19 @@ export class Game {
     this.pickups.clear();
     this.effects.clear();
     this.weapons.reset();
+    this.applyUpgrades();
     this.director.update(0);
     this.spawner.reset();
     this.bench.resetToggles();
     this.hud.reset();
     this.input.release();
     this.benchTime = -1;
-    this.bossNotice = false;
+    this.nextElite = 0;
+    this.assaultCalled = this.bossCalled = this.bossKilled = false;
+    this.sceneTimer = 0;
+    this.clearField = false;
+    this.rig.spotlight = null;
+    this.director.bossFight = false;
     this.wallNotice = 0;
     this.rig.snap(0, 0);
   }
@@ -198,7 +238,7 @@ export class Game {
   startRun(): void {
     this.clearRun();
     this.state.set('PLAYING');
-    this.hud.message('Press 1 to 7 to add and upgrade weapons', 5);
+    this.hud.message('Destroy enemies and collect their green shards to level up', 5);
   }
 
   startBenchmark(): void {
@@ -230,6 +270,55 @@ export class Game {
     this.state.set('PAUSED');
   }
 
+  /* ----------------------------- level-ups ------------------------------ */
+
+  private buildState(): BuildState {
+    return {
+      weaponRank: (id) => this.weapons.rankOf(id),
+      freeMounts: this.weapons.freeMounts,
+      upgrades: this.tank.upgrades,
+      healthRatio: this.tank.health / this.tank.stats.maxHealth,
+      level: this.experience.level - this.experience.pending + 1,
+    };
+  }
+
+  /** Opens the next waiting level-up. The run is frozen until a choice is made. */
+  private openLevelUp(): void {
+    const build = this.buildState();
+    const choices = rollChoices(build);
+    this.experience.pending--;
+    if (!choices.length) {
+      this.tank.repair(MAXED_OUT_REPAIR);
+      return;
+    }
+    this.state.set('LEVEL_UP');
+    this.upgradeScreen.open(choices, build, build.level, this.experience.pending);
+  }
+
+  private choose(c: Choice): void {
+    const t = this.tank.control;
+    if (c.kind === 'weapon') this.acquire(c.id);
+    else if (c.kind === 'repair') this.tank.repair(REPAIR.amount);
+    else {
+      this.tank.upgrade(c.id);
+      this.applyUpgrades();
+    }
+    if (c.kind !== 'weapon') {
+      this.effects.sparks(t.x, 2, t.z, 26, 8);
+      this.effects.ring(t.x, t.z, 3, 10, 0.45, 0.9, [1, 0.85, 0.42]);
+    }
+    // A moment to find your bearings before anything can hurt you.
+    this.tank.shield = Math.max(this.tank.shield, 1);
+    this.state.set('PLAYING');
+    if (this.experience.pending > 0) this.openLevelUp();
+  }
+
+  /** Hands the tank's current upgrades to everything that depends on them. */
+  private applyUpgrades(): void {
+    this.weapons.setModifiers({ player: this.tank.stats, ranks: this.tank.upgrades });
+    this.pickups.reach = this.tank.stats.pickup;
+  }
+
   private acquire(id: WeaponId): void {
     this.weapons.acquire(id, this.tank.control.yaw);
   }
@@ -241,13 +330,20 @@ export class Game {
 
   private onKey(code: string): void {
     const playing = this.state.is('PLAYING');
+    if (this.state.is('LEVEL_UP')) {
+      const n = /^(?:Digit|Numpad)([1-3])$/.exec(code);
+      if (n) this.upgradeScreen.choose(Number(n[1]) - 1);
+      else if (code === 'ArrowLeft' || code === 'KeyA') this.upgradeScreen.move(-1);
+      else if (code === 'ArrowRight' || code === 'KeyD') this.upgradeScreen.move(1);
+      return;
+    }
     if (code === 'Escape' || code === 'KeyP') {
       if (this.benchTime >= 0) this.startRun();
       else if (playing) this.state.set('PAUSED');
       else if (this.state.is('PAUSED')) this.state.set('PLAYING');
     } else if (code === 'KeyF') this.readout.hidden = !this.readout.hidden;
     else if (code === 'KeyT') this.bench.root.classList.toggle('open');
-    else if (playing && this.benchTime < 0) {
+    else if (playing && this.benchTime < 0 && this.bench.root.classList.contains('open')) {
       const n = /^(?:Digit|Numpad)([1-7])$/.exec(code);
       if (n) this.acquire(BENCH_ORDER[Number(n[1]) - 1]);
     }
@@ -263,8 +359,9 @@ export class Game {
       this.effects.explosion(c.x, c.z, 5);
       this.effects.explosion(c.x + 1, c.z - 1, 3);
       this.effects.shake(1);
-      const list = [this.weapons.cannon, ...this.weapons.slots].filter((w) => w !== null);
-      this.screens.fillGameOver(this.stats, list.map((w) => `${w.def.short} ${w.rank}`).join(', '));
+      const boss = this.enemies.boss;
+      const left = boss ? `${Math.max(1, Math.round((boss.health / boss.maxHealth) * 100))}% health left` : 'Not reached';
+      this.screens.fillRunEnd(false, this.stats, this.experience.level, this.weapons, left);
       this.state.set('GAME_OVER');
     }
   }
@@ -304,27 +401,33 @@ export class Game {
     if (this.state.is('PLAYING')) {
       const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 1e-6));
       for (let i = 0; i < steps && this.state.is('PLAYING'); i++) this.step(dt / steps);
-      this.enemyRenderer.sync(this.enemies.list, this.enemies.count);
+      this.drawEnemies();
       if (this.benchTime >= 0) {
         const before = this.benchTime;
         this.benchTime += dt;
         if (before < BENCHMARK.warmup && this.benchTime >= BENCHMARK.warmup) this.recorder.start();
       }
-    } else if (this.state.is('MENU') || this.state.is('GAME_OVER')) {
+    } else if (this.state.is('BOSS_INTRO')) this.updateBossIntro(dt);
+    else if (this.state.is('MENU') || this.state.is('GAME_OVER') || this.state.is('VICTORY')) {
       // The world holds still, but smoke and sparks finish.
       this.effects.update(dt);
       if (this.state.is('MENU')) this.weapons.update(this.weaponContext, dt);
     }
     const c = this.tank.control;
     this.rig.update(dt, c.x, c.z, c.vx, c.vz, this.effects.trauma, this.state.is('MENU'));
-    this.hud.update(dt, this.stats, this.tank, this.weapons);
+    this.hud.update(dt, this.stats, this.tank, this.weapons, this.experience, this.enemies.boss);
     this.bench.update(this.weapons);
   }
 
   private readController(): void {
     const pad = this.controller;
     pad.poll();
-    if (pad.startPressed) this.onKey('Escape');
+    if (this.state.is('LEVEL_UP')) {
+      if (pad.step) this.upgradeScreen.move(pad.step);
+      if (pad.aPressed) this.upgradeScreen.confirm();
+      pad.aPressed = false;
+    } else if (this.state.is('BOSS_INTRO')) pad.aPressed = false;
+    else if (pad.startPressed) this.onKey('Escape');
     else if (pad.aPressed && !this.state.is('PLAYING')) {
       this.screens.pressPrimary();
       // That press chose a button, so it must not also dash.
@@ -371,15 +474,123 @@ export class Game {
     this.spawner.update(dt, c.x, c.z);
     this.enemies.update(dt, c);
     if (!this.state.is('PLAYING')) return;
+    if (this.enemies.shoveX || this.enemies.shoveZ) {
+      this.collision.pushOut(c.x + this.enemies.shoveX, c.z + this.enemies.shoveZ, PLAYER.bodyRadius);
+      this.collision.clampToArena(PLAYER.bodyRadius);
+      c.x = this.collision.x;
+      c.z = this.collision.z;
+    }
     this.weaponContext.hullYaw = c.yaw;
+    this.weaponContext.speedRatio = Math.abs(c.speed) / PLAYER.maxForwardSpeed;
     this.weapons.update(this.weaponContext, dt);
     this.projectiles.update(dt);
+    if (this.clearField) {
+      // Outside the damage call that killed the boss, so nothing nests.
+      this.clearField = false;
+      this.enemies.destroyAll();
+    }
     this.pickups.update(dt, c.x, c.z);
     this.effects.update(dt);
-    if (!this.bossNotice && this.stats.time >= RUN.bossSpawnTime) {
-      this.bossNotice = true;
-      this.hud.message('15:00. The final boss arrives here in phase 5', 6);
+    // No events or choices during the performance test: every run must match.
+    if (this.benchTime >= 0) return;
+    if (this.bossKilled) {
+      if ((this.sceneTimer -= dt) <= 0) this.win();
+      return;
     }
+    this.updateSchedule();
+    if (this.experience.pending > 0 && this.state.is('PLAYING')) this.openLevelUp();
+  }
+
+  /* ------------------------------ set pieces ----------------------------- */
+
+  private updateSchedule(): void {
+    const t = this.stats.time;
+    if (!this.bossCalled && t >= RUN.bossSpawnTime) {
+      this.startBossIntro();
+      return;
+    }
+    // Skipping time in the test bench must not bring every missed elite at once.
+    let due = false;
+    while (this.nextElite < ELITE_TIMES.length && t >= ELITE_TIMES[this.nextElite]) {
+      this.nextElite++;
+      due = !this.bossCalled;
+    }
+    if (due) this.callElite();
+    if (!this.assaultCalled && t >= RUN.finalAssaultTime) {
+      this.assaultCalled = true;
+      if (!this.bossCalled) this.hud.message('Final assault', 4);
+    }
+  }
+
+  private callElite(): void {
+    const c = this.tank.control;
+    if (this.spawner.summon('elite', c.x, c.z)) this.hud.message(`${ENEMIES.elite.name} approaching. Leave the red lane when it charges`, 4);
+  }
+
+  private startBossIntro(): void {
+    const c = this.tank.control;
+    const boss = this.spawner.summon('boss', c.x, c.z);
+    if (!boss) return; // No free spot this frame. The next one tries again.
+    this.bossCalled = true;
+    this.director.bossFight = true;
+    this.enemies.shots.clear();
+    this.sceneTimer = RUN.bossIntro;
+    this.rig.spotlight = { x: boss.x, z: boss.z };
+    this.tank.repair(this.tank.stats.maxHealth * BOSS.repair);
+    this.hud.announce(boss.def.name, 'Armor repaired. Destroy it to win');
+    this.state.set('BOSS_INTRO');
+  }
+
+  /** The world holds its breath while the camera shows the boss. */
+  private updateBossIntro(dt: number): void {
+    const boss = this.enemies.boss;
+    this.sceneTimer -= dt;
+    this.effects.update(dt);
+    if (boss) {
+      boss.phase += dt * 3;
+      boss.warn = 0.5 + 0.5 * Math.sin(this.sceneTimer * 6);
+      if (Math.random() < dt * 14) this.effects.puff(boss.x + (Math.random() - 0.5) * 2, 5.4, boss.z + 1.5, 0.8, 0.5, true);
+      if (this.sceneTimer < RUN.bossIntro - 0.9) this.effects.shake(dt * 2.4);
+    }
+    this.drawEnemies();
+    // Look back at the tank before handing over control.
+    if (this.sceneTimer < 0.7) this.rig.spotlight = null;
+    if (this.sceneTimer > 0) return;
+    this.hud.announce(null);
+    this.tank.shield = 1.2;
+    this.state.set('PLAYING');
+  }
+
+  private onBossKilled(x: number, z: number): void {
+    this.bossKilled = true;
+    this.director.bossFight = false;
+    this.spawner.enabled = false;
+    this.sceneTimer = 2.8;
+    this.tank.shield = 10;
+    for (let i = 0; i < 7; i++) this.effects.explosion(x + (Math.random() - 0.5) * 7, z + (Math.random() - 0.5) * 7, 2.5 + Math.random() * 3, 1.5);
+    this.effects.ring(x, z, 4, 60, 1.1, 1, [1, 0.85, 0.42]);
+    this.effects.shake(1);
+    this.clearField = true;
+  }
+
+  private win(): void {
+    this.screens.fillRunEnd(true, this.stats, this.experience.level, this.weapons, 'Destroyed');
+    this.state.set('VICTORY');
+  }
+
+  /** Large rewards scatter as several shards. */
+  private dropXp(x: number, z: number, xp: number): void {
+    const shards = xp > 5 ? 5 : 1;
+    for (let i = 0; i < shards; i++) {
+      const a = (i / shards) * Math.PI * 2;
+      const r = shards > 1 ? 1.4 : 0;
+      this.pickups.drop(x + Math.cos(a) * r, z + Math.sin(a) * r, xp / shards);
+    }
+  }
+
+  private drawEnemies(): void {
+    this.enemyRenderer.sync(this.enemies.list, this.enemies.count);
+    this.healthBars.sync(this.enemies.list, this.enemies.count);
   }
 
   render(): void {

@@ -16,6 +16,8 @@ interface Pickup {
 /** Experience shards. Drawn in one call and pulled in when the tank is near. */
 export class Pickups {
   count = 0;
+  /** Multiplies how far shards are collected and pulled from. */
+  reach = 1;
   private readonly items: Pickup[] = Array.from({ length: LIMITS.pickups }, () => ({
     x: 0, y: 0, z: 0, vy: 0, value: 0, pull: 0, spin: 0,
   }));
@@ -74,7 +76,7 @@ export class Pickups {
         this.items[last] = i;
         continue;
       }
-      if (d < PLAYER.magnetRadius || i.pull > 0) {
+      if (d < PLAYER.magnetRadius * this.reach || i.pull > 0) {
         // Once pulled it keeps coming, faster than the tank can drive.
         i.pull = Math.min(i.pull + dt * 34, 30);
         i.x += (dx / d) * i.pull * dt;
