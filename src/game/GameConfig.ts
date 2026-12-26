@@ -1,0 +1,315 @@
+/** All balancing numbers live here. */
+
+export type SteeringMode = 'tank' | 'arcade';
+
+export const RUN = {
+  /** The final boss arrives at 15:00. Killing it wins the run (boss: phase 5). */
+  bossSpawnTime: 15 * 60,
+};
+
+export const PLAYER = {
+  maxHealth: 100,
+  /** Grace period after a hit, so a crowd cannot delete the health bar in a blink. */
+  invulnerability: 0.7,
+  halfWidth: 2.15,
+  halfLength: 2.85,
+  /** Radius used against walls and props. */
+  bodyRadius: 2.3,
+
+  maxForwardSpeed: 10.5,
+  maxReverseSpeed: 6,
+  acceleration: 20,
+  braking: 34,
+  coasting: 12,
+  /** Radians per second at standstill and at full speed. */
+  turnRateSlow: 2.7,
+  turnRateFast: 2.05,
+  turnResponse: 11,
+  /** How quickly sideways slide dies out. Lower is more drift. */
+  grip: 7.5,
+
+  arcadeTurnRate: 4.6,
+
+  dashSpeed: 25,
+  dashDuration: 0.3,
+  dashCooldown: 8,
+
+  pickupRadius: 2.9,
+  magnetRadius: 6,
+};
+
+export const CAMERA = {
+  fov: 28,
+  pitchDegrees: 56,
+  distance: 44,
+  minZoom: 0.6,
+  maxZoom: 1.35,
+  followRate: 7,
+  lookAhead: 0.32,
+};
+
+export const ARENA = {
+  halfSize: 90,
+  clearRadius: 15,
+  seed: 4127,
+};
+
+export const LIMITS = {
+  maxEnemies: 200,
+  projectiles: 320,
+  pickups: 350,
+  particles: 1800,
+};
+
+/* ------------------------------------------------------------------ */
+/* Enemies                                                             */
+/* ------------------------------------------------------------------ */
+
+export type EnemyId = 'grunt';
+
+export interface EnemyDefinition {
+  id: EnemyId;
+  name: string;
+  health: number;
+  speed: number;
+  radius: number;
+  damage: number;
+  attackInterval: number;
+  xp: number;
+  /** Knockback is divided by this. */
+  mass: number;
+  /** Leg cycle speed per unit travelled. */
+  stride: number;
+  /** Debris and spark colour on death, sRGB hex. */
+  color: number;
+}
+
+export const ENEMIES: Record<EnemyId, EnemyDefinition> = {
+  grunt: {
+    id: 'grunt',
+    name: 'Grunt',
+    health: 20,
+    speed: 4.3,
+    radius: 0.62,
+    damage: 5,
+    attackInterval: 0.9,
+    xp: 1,
+    mass: 1,
+    stride: 2.5,
+    color: 0xb5402c,
+  },
+};
+
+export interface DifficultyPoint {
+  time: number;
+  spawnPerSecond: number;
+  maxActive: number;
+  health: number;
+  speed: number;
+}
+
+/** Interpolated by the DifficultyDirector. Health and speed are multipliers. */
+export const DIFFICULTY: DifficultyPoint[] = [
+  { time: 0, spawnPerSecond: 0.8, maxActive: 24, health: 1, speed: 1 },
+  { time: 60, spawnPerSecond: 1.3, maxActive: 40, health: 1.1, speed: 1 },
+  { time: 180, spawnPerSecond: 2.8, maxActive: 80, health: 1.5, speed: 1.05 },
+  { time: 360, spawnPerSecond: 5.2, maxActive: 130, health: 2.3, speed: 1.12 },
+  { time: 600, spawnPerSecond: 8, maxActive: 175, health: 3.8, speed: 1.2 },
+  { time: 900, spawnPerSecond: 11, maxActive: 200, health: 6, speed: 1.3 },
+];
+
+/* ------------------------------------------------------------------ */
+/* Weapons                                                             */
+/* ------------------------------------------------------------------ */
+
+export type MountedWeaponId =
+  | 'autocannon'
+  | 'rockets'
+  | 'flamethrower'
+  | 'tesla'
+  | 'mortar'
+  | 'railgun';
+export type WeaponId = MountedWeaponId | 'cannon';
+
+export const MAX_RANK = 3;
+
+export interface WeaponRankDefinition {
+  /** What this rank changes, in player language. */
+  summary: string;
+  damage: number;
+  cooldown: number;
+  range: number;
+  /** Shots per burst, rockets per volley or shells per salvo. */
+  count?: number;
+  /** Seconds between shots in a burst. */
+  interval?: number;
+  /** Explosion radius. */
+  blast?: number;
+  /** Extra enemies a shot passes through. */
+  pierce?: number;
+  /** Extra enemies an arc jumps to, and how far each jump reaches. */
+  chains?: number;
+  chainRange?: number;
+  /** Half of the flame cone's angle, in radians. */
+  cone?: number;
+  burnDps?: number;
+  burnTime?: number;
+  /** Flame-on time, or railgun charge-up time. */
+  duration?: number;
+}
+
+export interface WeaponDefinition {
+  id: WeaponId;
+  name: string;
+  short: string;
+  description: string;
+  /** Accent colour on the model and in the HUD, sRGB hex. */
+  accent: number;
+  /** Radians per second. */
+  turnSpeed: number;
+  /** Units per second, for weapons with travelling shots. */
+  projectileSpeed: number;
+  minRange?: number;
+  ranks: WeaponRankDefinition[];
+}
+
+export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
+  cannon: {
+    id: 'cannon',
+    name: 'Main Cannon',
+    short: 'Cannon',
+    description: 'Heavy shell with a small blast.',
+    accent: 0xd9c58a,
+    turnSpeed: 5.5,
+    projectileSpeed: 46,
+    ranks: [
+      { summary: 'Single barrel', damage: 26, cooldown: 0.9, range: 20, blast: 1.7 },
+      { summary: 'Longer barrel, bigger blast', damage: 44, cooldown: 0.8, range: 23, blast: 2.3 },
+      { summary: 'Twin barrels, double fire rate', damage: 56, cooldown: 0.42, range: 25, blast: 2.6 },
+    ],
+  },
+  autocannon: {
+    id: 'autocannon',
+    name: 'Twin Autocannon',
+    short: 'Autocannon',
+    description: 'Fast bursts at the nearest enemy.',
+    accent: 0xf2b632,
+    turnSpeed: 9,
+    projectileSpeed: 44,
+    ranks: [
+      { summary: 'Two barrels', damage: 11, cooldown: 0.7, range: 16, count: 6, interval: 0.075, pierce: 0 },
+      { summary: 'Third barrel, longer bursts', damage: 14, cooldown: 0.6, range: 17.5, count: 9, interval: 0.06, pierce: 0 },
+      { summary: 'Fourth barrel, shots pierce once', damage: 17, cooldown: 0.5, range: 19, count: 12, interval: 0.05, pierce: 1 },
+    ],
+  },
+  rockets: {
+    id: 'rockets',
+    name: 'Rocket Pods',
+    short: 'Rockets',
+    description: 'Homing rockets that hit groups.',
+    accent: 0xe2482f,
+    turnSpeed: 4.5,
+    projectileSpeed: 25,
+    ranks: [
+      { summary: '2 rockets per volley', damage: 24, cooldown: 2.6, range: 21, count: 2, interval: 0.14, blast: 2.4 },
+      { summary: '4 rockets per volley', damage: 30, cooldown: 2.5, range: 23, count: 4, interval: 0.11, blast: 2.7 },
+      { summary: '6 rockets, wider blast', damage: 40, cooldown: 2.3, range: 25, count: 6, interval: 0.09, blast: 3.1 },
+    ],
+  },
+  flamethrower: {
+    id: 'flamethrower',
+    name: 'Flamethrower',
+    short: 'Flamer',
+    description: 'Short cone of fire that keeps burning.',
+    accent: 0xff8a1f,
+    turnSpeed: 5,
+    projectileSpeed: 0,
+    ranks: [
+      { summary: 'Single nozzle', damage: 34, cooldown: 0.9, range: 8, cone: 0.3, burnDps: 9, burnTime: 2, duration: 1.8 },
+      { summary: 'Second nozzle, wider cone', damage: 54, cooldown: 0.75, range: 9.2, cone: 0.42, burnDps: 15, burnTime: 2.5, duration: 2.3 },
+      { summary: 'Triple nozzle, long reach', damage: 84, cooldown: 0.55, range: 10.8, cone: 0.52, burnDps: 24, burnTime: 3, duration: 3 },
+    ],
+  },
+  tesla: {
+    id: 'tesla',
+    name: 'Tesla Coil',
+    short: 'Tesla',
+    description: 'Lightning that jumps between enemies.',
+    accent: 0x5ab8ff,
+    turnSpeed: 0,
+    projectileSpeed: 0,
+    ranks: [
+      { summary: 'Jumps to 3 more enemies', damage: 18, cooldown: 1.15, range: 11, chains: 3, chainRange: 5 },
+      { summary: 'Jumps to 5 more enemies', damage: 27, cooldown: 0.95, range: 12.5, chains: 5, chainRange: 5.5 },
+      { summary: 'Jumps to 9 more enemies', damage: 40, cooldown: 0.75, range: 14, chains: 9, chainRange: 6.2 },
+    ],
+  },
+  mortar: {
+    id: 'mortar',
+    name: 'Mortar',
+    short: 'Mortar',
+    description: 'Lobs shells into distant crowds.',
+    accent: 0x9fc05a,
+    turnSpeed: 3.2,
+    projectileSpeed: 0,
+    minRange: 6,
+    ranks: [
+      { summary: 'One shell', damage: 48, cooldown: 3, range: 25, count: 1, interval: 0.2, blast: 3.4 },
+      { summary: 'Second tube', damage: 62, cooldown: 2.8, range: 27, count: 2, interval: 0.2, blast: 3.8 },
+      { summary: 'Third tube, bigger blast', damage: 84, cooldown: 2.5, range: 30, count: 3, interval: 0.17, blast: 4.4 },
+    ],
+  },
+  railgun: {
+    id: 'railgun',
+    name: 'Railgun',
+    short: 'Railgun',
+    description: 'Charges, then cuts through a whole line.',
+    accent: 0xb47cff,
+    turnSpeed: 4,
+    projectileSpeed: 0,
+    ranks: [
+      { summary: 'Hits 5 enemies in a line', damage: 95, cooldown: 2.2, range: 24, pierce: 4, duration: 0.65 },
+      { summary: 'Hits 9 enemies, charges faster', damage: 150, cooldown: 1.9, range: 27, pierce: 8, duration: 0.5 },
+      { summary: 'Hits everything in the line', damage: 240, cooldown: 1.5, range: 31, pierce: 999, duration: 0.38 },
+    ],
+  },
+};
+
+export const MOUNTED_WEAPONS: MountedWeaponId[] = [
+  'autocannon',
+  'rockets',
+  'flamethrower',
+  'tesla',
+  'mortar',
+  'railgun',
+];
+
+/* ------------------------------------------------------------------ */
+/* Tank mounting geometry                                              */
+/* ------------------------------------------------------------------ */
+
+export const DECK_HEIGHT = 1.4;
+
+/**
+ * Every mounted weapon must fit in a cylinder of this size around its mount,
+ * whatever direction it aims. The six cylinders do not touch each other or the
+ * turret, and the main cannon swings above them, so any weapon can go on any
+ * mount without clipping. tests/mounts.test.ts enforces this.
+ */
+export const MOUNT_ENVELOPE = { radius: 0.78, height: 0.95 };
+
+export interface HardpointDefinition {
+  name: string;
+  x: number;
+  z: number;
+}
+
+/** Local -Z is the front of the tank. Listed in the order they fill up. */
+export const HARDPOINTS: HardpointDefinition[] = [
+  { name: 'front-left', x: -1.5, z: -1.68 },
+  { name: 'front-right', x: 1.5, z: -1.68 },
+  { name: 'mid-left', x: -1.72, z: 0 },
+  { name: 'mid-right', x: 1.72, z: 0 },
+  { name: 'rear-left', x: -1.5, z: 1.68 },
+  { name: 'rear-right', x: 1.5, z: 1.68 },
+];

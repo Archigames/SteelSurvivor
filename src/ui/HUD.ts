@@ -1,0 +1,101 @@
+import { MAX_RANK, PLAYER, RUN } from '../game/GameConfig';
+import { formatTime, type RunStats } from '../progression/RunStats';
+import type { Tank } from '../player/Tank';
+import type { WeaponManager } from '../weapons/WeaponManager';
+import { h, hex, pips } from './dom';
+
+/** Reads game state once per frame and touches the DOM only on change. */
+export class HUD {
+  readonly root = h('div', 'hud');
+  private readonly timer = h('div', 'timer', '00:00');
+  private readonly goal = h('div', 'goal');
+  private readonly kills = h('b', '', '0');
+  private readonly xp = h('b', '', '0');
+  private readonly hpFill = h('i');
+  private readonly hpText = h('b');
+  private readonly dashFill = h('i');
+  private readonly dash = h('div', 'bar dash', [h('span', '', 'Dash'), h('div', 'track', [this.dashFill]), h('b', '', 'Space')]);
+  private readonly health = h('div', 'bar health', [h('span', '', 'Armor'), h('div', 'track', [this.hpFill]), this.hpText]);
+  private readonly weapons = h('div', 'weapons');
+  private readonly vignette = h('div', 'vignette');
+  private readonly toast = h('div', 'toast');
+  private readonly cache = new Map<string, string | number>();
+  private toastTimer = 0;
+  private hurt = 0;
+
+  constructor() {
+    this.root.append(
+      this.vignette,
+      h('div', 'top', [this.timer, this.goal]),
+      h('div', 'score', [
+        h('div', '', [h('span', '', 'Kills'), this.kills]),
+        h('div', '', [h('span', '', 'XP'), this.xp]),
+      ]),
+      h('div', 'status', [this.health, this.dash]),
+      this.weapons,
+      this.toast,
+    );
+    this.toast.setAttribute('role', 'status');
+  }
+
+  private changed(key: string, value: string | number): boolean {
+    if (this.cache.get(key) === value) return false;
+    this.cache.set(key, value);
+    return true;
+  }
+
+  flashDamage(): void {
+    this.hurt = 1;
+  }
+
+  message(text: string, seconds = 2): void {
+    this.toast.textContent = text;
+    this.toast.classList.add('show');
+    this.toastTimer = seconds;
+  }
+
+  reset(): void {
+    this.hurt = 0;
+    this.toastTimer = 0;
+    this.toast.classList.remove('show');
+  }
+
+  update(dt: number, stats: RunStats, tank: Tank, weapons: WeaponManager): void {
+    const second = Math.floor(stats.time);
+    if (this.changed('time', second)) {
+      this.timer.textContent = formatTime(stats.time);
+      const left = RUN.bossSpawnTime - second;
+      this.goal.textContent = left > 0 ? `Final boss in ${formatTime(left)}` : 'Final boss due';
+    }
+    if (this.changed('kills', stats.kills)) this.kills.textContent = String(stats.kills);
+    if (this.changed('xp', stats.xp)) this.xp.textContent = String(stats.xp);
+    const hp = Math.ceil(tank.health);
+    if (this.changed('hp', hp)) {
+      this.hpFill.style.transform = `scaleX(${tank.health / PLAYER.maxHealth})`;
+      this.hpText.textContent = `${hp} / ${PLAYER.maxHealth}`;
+      this.health.classList.toggle('low', hp <= PLAYER.maxHealth * 0.3);
+    }
+    const ready = Math.round((1 - tank.control.dashCooldown / PLAYER.dashCooldown) * 100);
+    if (this.changed('dash', ready)) {
+      this.dashFill.style.transform = `scaleX(${ready / 100})`;
+      this.dash.classList.toggle('ready', ready >= 100);
+    }
+    if (this.changed('weapons', weapons.revision)) this.drawWeapons(weapons);
+
+    this.hurt = Math.max(0, this.hurt - dt * 2.4);
+    const low = hp > 0 && hp <= PLAYER.maxHealth * 0.3 ? 0.35 : 0;
+    const v = Math.round(Math.max(this.hurt, low) * 50) / 50;
+    if (this.changed('hurt', v)) this.vignette.style.opacity = String(v);
+    if (this.toastTimer > 0 && (this.toastTimer -= dt) <= 0) this.toast.classList.remove('show');
+  }
+
+  private drawWeapons(weapons: WeaponManager): void {
+    const items = [weapons.cannon, ...weapons.slots].map((w) => {
+      if (!w) return h('div', 'slot empty', [h('span', '', 'Empty')]);
+      const el = h('div', 'slot', [h('span', '', w.def.short), pips(w.rank, MAX_RANK)]);
+      el.style.setProperty('--accent', hex(w.def.accent));
+      return el;
+    });
+    this.weapons.replaceChildren(...items);
+  }
+}

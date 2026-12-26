@@ -1,0 +1,417 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { MAX_RANK, MOUNTED_WEAPONS, RUN, type SteeringMode, type WeaponId } from './GameConfig';
+import { StateController, type GameState } from './GameState';
+import { CollisionWorld } from './CollisionWorld';
+import { DifficultyDirector } from './DifficultyDirector';
+import { Input } from './Input';
+import { Tank } from '../player/Tank';
+import type { DriveInput } from '../player/TankController';
+import { EnemyManager } from '../enemies/EnemyManager';
+import { EnemyRenderer } from '../enemies/EnemyRenderer';
+import { EnemySpawner } from '../enemies/EnemySpawner';
+import { Pickups } from '../progression/Pickups';
+import { RunStats } from '../progression/RunStats';
+import { Projectiles } from '../weapons/Projectiles';
+import { WeaponManager } from '../weapons/WeaponManager';
+import type { WeaponContext } from '../weapons/Weapon';
+import { buildBattlefield } from '../world/Battlefield';
+import { CameraRig } from '../world/CameraRig';
+import { Effects } from '../world/Effects';
+import { HUD } from '../ui/HUD';
+import { Screens } from '../ui/Screens';
+import { BENCH_ORDER, TestBench } from '../ui/TestBench';
+import { h } from '../ui/dom';
+import { FrameRecorder } from '../utils/Performance';
+
+/** Longest gap that is simulated, so a tab switch cannot cost seconds of damage. */
+const MAX_FRAME = 0.1;
+const MAX_STEP = 1 / 30;
+const BENCHMARK = { warmup: 5, duration: 20 };
+const STEERING_KEY = 'iron-swarm-steering';
+const SUN = new THREE.Vector3(-22, 42, 16);
+
+export class Game {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly rig = new CameraRig();
+  readonly collision = new CollisionWorld();
+  readonly effects: Effects;
+  readonly tank: Tank;
+  readonly enemies: EnemyManager;
+  readonly projectiles: Projectiles;
+  readonly weapons: WeaponManager;
+  readonly pickups: Pickups;
+  readonly spawner: EnemySpawner;
+  readonly director = new DifficultyDirector();
+  readonly stats = new RunStats();
+  readonly state = new StateController((next, prev) => this.onState(next, prev));
+
+  private readonly enemyRenderer: EnemyRenderer;
+  private readonly sun = new THREE.DirectionalLight(0xffe9c4, 3.1);
+  private readonly input: Input;
+  private readonly hud = new HUD();
+  private readonly screens: Screens;
+  private readonly bench: TestBench;
+  private readonly readout = h('pre', 'readout');
+  private readonly recorder = new FrameRecorder();
+  private readonly drive: DriveInput = { forward: 0, right: 0, dash: false };
+  private readonly weaponContext: WeaponContext;
+  private steering: SteeringMode = 'tank';
+  private lastFrame = 0;
+  private wallNotice = 0;
+  private bossNotice = false;
+  /** Seconds into the performance test, or -1 when it is not running. */
+  private benchTime = -1;
+  private benchEnemies = 0;
+  private fps = 60;
+  private workMs = 0;
+  private readoutTimer = 0;
+
+  constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.setupLight();
+
+    this.effects = new Effects(this.scene);
+    buildBattlefield(this.scene, this.collision);
+    this.tank = new Tank(this.collision, this.effects);
+    this.scene.add(this.tank.model.root);
+    this.enemies = new EnemyManager(this.collision, this.effects, {
+      onKilled: (e) => {
+        this.stats.kills++;
+        this.pickups.drop(e.x, e.z, e.def.xp);
+      },
+      onContact: (e) => this.hurtTank(e.def.damage, e.x, e.z),
+    });
+    this.enemyRenderer = new EnemyRenderer(this.scene);
+    this.projectiles = new Projectiles(this.scene, this.enemies, this.effects);
+    this.weapons = new WeaponManager(this.tank.model);
+    this.pickups = new Pickups(this.scene, this.effects, (xp) => (this.stats.xp += xp));
+    this.spawner = new EnemySpawner(this.enemies, this.director, this.rig.camera, this.collision);
+    this.weaponContext = { enemies: this.enemies, projectiles: this.projectiles, effects: this.effects, hullYaw: 0 };
+
+    this.screens = new Screens({
+      start: () => this.startRun(),
+      resume: () => this.state.set('PLAYING'),
+      restart: () => this.startRun(),
+      toggleSteering: () => this.toggleSteering(),
+    });
+    this.bench = new TestBench({
+      acquire: (id) => this.acquire(id),
+      maxAll: () => this.maxAll(true),
+      stripAll: () => this.weapons.reset(),
+      toggleGod: () => (this.tank.godMode = !this.tank.godMode),
+      toggleSpawning: () => !(this.spawner.enabled = !this.spawner.enabled),
+      spawnHorde: () => {
+        for (let i = 0; i < 8; i++) this.spawner.spawnPack(5, this.tank.control.x, this.tank.control.z);
+      },
+      skipMinute: () => (this.stats.time += 60),
+      benchmark: () => this.startBenchmark(),
+    });
+    this.readout.hidden = true;
+    ui.append(this.hud.root, this.bench.root, this.readout, this.screens.root);
+    this.input = new Input((code) => this.onKey(code), (z) => this.rig.addZoom(z));
+    this.setSteering(this.loadSteering());
+
+    window.addEventListener('resize', () => this.resize());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state.is('PLAYING') && this.benchTime < 0) this.state.set('PAUSED');
+    });
+    this.resize();
+    this.showMenu();
+  }
+
+  /* ------------------------------ set-up ------------------------------- */
+
+  private setupLight(): void {
+    const sky = 0xb3a88e;
+    this.scene.background = new THREE.Color(sky);
+    this.scene.fog = new THREE.Fog(sky, 62, 125);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.35;
+    pmrem.dispose();
+    this.scene.add(new THREE.HemisphereLight(0xcfdcf0, 0x6b5a40, 1.15));
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const c = this.sun.shadow.camera;
+    c.left = -34;
+    c.right = 34;
+    c.top = 34;
+    c.bottom = -34;
+    c.near = 5;
+    c.far = 110;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.05;
+    this.scene.add(this.sun, this.sun.target);
+  }
+
+  private resize(): void {
+    const w = window.innerWidth;
+    const hgt = window.innerHeight;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setSize(w, hgt, false);
+    this.rig.resize(w / hgt);
+    const pixels = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    this.effects.setPointScale(pixels / (2 * Math.tan(THREE.MathUtils.degToRad(this.rig.camera.fov / 2))));
+  }
+
+  private loadSteering(): SteeringMode {
+    try {
+      return localStorage.getItem(STEERING_KEY) === 'arcade' ? 'arcade' : 'tank';
+    } catch {
+      return 'tank';
+    }
+  }
+
+  private setSteering(mode: SteeringMode): void {
+    this.steering = mode;
+    this.tank.steering = mode;
+    this.screens.setSteering(mode);
+    try {
+      localStorage.setItem(STEERING_KEY, mode);
+    } catch {
+      // Storage can be blocked in embedded pages. The choice then lasts one visit.
+    }
+  }
+
+  private toggleSteering(): void {
+    this.setSteering(this.steering === 'tank' ? 'arcade' : 'tank');
+    if (this.state.is('PLAYING')) this.hud.message(this.steering === 'tank' ? 'Tank steering' : 'Arcade steering');
+  }
+
+  /* ------------------------------- flow -------------------------------- */
+
+  private onState(next: GameState, prev: GameState): void {
+    this.screens.show(next);
+    const inRun = next !== 'MENU';
+    this.hud.root.hidden = !inRun;
+    this.bench.root.classList.toggle('available', next === 'PLAYING');
+    if (prev === 'PLAYING') this.input.release();
+  }
+
+  private clearRun(): void {
+    this.stats.reset();
+    this.tank.reset();
+    this.tank.godMode = false;
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.pickups.clear();
+    this.effects.clear();
+    this.weapons.reset();
+    this.director.update(0);
+    this.spawner.reset();
+    this.bench.resetToggles();
+    this.hud.reset();
+    this.input.release();
+    this.benchTime = -1;
+    this.bossNotice = false;
+    this.wallNotice = 0;
+    this.rig.snap(0, 0);
+  }
+
+  /** The menu shows off a fully built tank, driven by nobody. */
+  private showMenu(): void {
+    this.clearRun();
+    this.maxAll(false);
+    this.hud.root.hidden = true;
+  }
+
+  startRun(): void {
+    this.clearRun();
+    this.state.set('PLAYING');
+    this.hud.message('Press 1 to 7 to add and upgrade weapons', 5);
+  }
+
+  startBenchmark(): void {
+    this.startRun();
+    this.maxAll(false);
+    this.tank.godMode = true;
+    this.spawner.fillToCap = true;
+    this.stats.time = RUN.bossSpawnTime - 60;
+    this.benchTime = 0;
+    this.benchEnemies = 0;
+    this.hud.message('Performance test running. Hands off for 25 seconds', 25);
+  }
+
+  private finishBenchmark(): void {
+    const report = this.recorder.report();
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.benchTime = -1;
+    this.hud.reset();
+    this.screens.showResult({
+      ...report,
+      enemies: this.benchEnemies / Math.max(1, report.frames),
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      resolution: `${size.x} × ${size.y}`,
+      gpu: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+    });
+    this.state.set('PAUSED');
+  }
+
+  private acquire(id: WeaponId): void {
+    this.weapons.acquire(id, this.tank.control.yaw);
+  }
+
+  private maxAll(animate: boolean): void {
+    for (const id of [...MOUNTED_WEAPONS, 'cannon'] as WeaponId[])
+      while (this.weapons.rankOf(id) < MAX_RANK) this.weapons.acquire(id, this.tank.control.yaw, animate);
+  }
+
+  private onKey(code: string): void {
+    const playing = this.state.is('PLAYING');
+    if (code === 'Escape' || code === 'KeyP') {
+      if (this.benchTime >= 0) this.startRun();
+      else if (playing) this.state.set('PAUSED');
+      else if (this.state.is('PAUSED')) this.state.set('PLAYING');
+    } else if (code === 'KeyF') this.readout.hidden = !this.readout.hidden;
+    else if (code === 'KeyM') this.toggleSteering();
+    else if (code === 'KeyT') this.bench.root.classList.toggle('open');
+    else if (playing && this.benchTime < 0) {
+      const n = /^(?:Digit|Numpad)([1-7])$/.exec(code);
+      if (n) this.acquire(BENCH_ORDER[Number(n[1]) - 1]);
+    }
+  }
+
+  private hurtTank(amount: number, x: number, z: number): void {
+    if (!this.tank.hit(amount)) return;
+    const c = this.tank.control;
+    this.hud.flashDamage();
+    this.effects.shake(0.3);
+    this.effects.sparks((x + c.x) / 2, 1.2, (z + c.z) / 2, 10, 6);
+    if (this.tank.health <= 0) {
+      this.effects.explosion(c.x, c.z, 5);
+      this.effects.explosion(c.x + 1, c.z - 1, 3);
+      this.effects.shake(1);
+      const list = [this.weapons.cannon, ...this.weapons.slots].filter((w) => w !== null);
+      this.screens.fillGameOver(this.stats, list.map((w) => `${w.def.short} ${w.rank}`).join(', '));
+      this.state.set('GAME_OVER');
+    }
+  }
+
+  /* ------------------------------- loop -------------------------------- */
+
+  run(): void {
+    this.lastFrame = performance.now();
+    const frame = (now: number) => {
+      requestAnimationFrame(frame);
+      this.frame(now);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  private frame(now: number): void {
+    const gap = Math.max(0, now - this.lastFrame);
+    this.lastFrame = now;
+    const start = performance.now();
+    this.advance(Math.min(gap / 1000, MAX_FRAME));
+    this.render();
+    const work = performance.now() - start;
+    if (gap > 0) this.fps += (1000 / gap - this.fps) * 0.05;
+    this.workMs += (work - this.workMs) * 0.05;
+
+    if (this.benchTime >= BENCHMARK.warmup) {
+      this.recorder.push(gap, work);
+      this.benchEnemies += this.enemies.count;
+    }
+    if (this.benchTime >= BENCHMARK.warmup + BENCHMARK.duration) this.finishBenchmark();
+    this.updateReadout(gap / 1000);
+  }
+
+  /** Moves the game forward by `dt` seconds of real time. */
+  advance(dt: number): void {
+    if (this.state.is('PLAYING')) {
+      const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 1e-6));
+      for (let i = 0; i < steps && this.state.is('PLAYING'); i++) this.step(dt / steps);
+      this.enemyRenderer.sync(this.enemies.list, this.enemies.count);
+      if (this.benchTime >= 0) {
+        const before = this.benchTime;
+        this.benchTime += dt;
+        if (before < BENCHMARK.warmup && this.benchTime >= BENCHMARK.warmup) this.recorder.start();
+      }
+    } else if (this.state.is('MENU') || this.state.is('GAME_OVER')) {
+      // The world holds still, but smoke and sparks finish.
+      this.effects.update(dt);
+      if (this.state.is('MENU')) this.weapons.update(this.weaponContext, dt);
+    }
+    const c = this.tank.control;
+    this.rig.update(dt, c.x, c.z, c.vx, c.vz, this.effects.trauma, this.state.is('MENU'));
+    this.hud.update(dt, this.stats, this.tank, this.weapons);
+    this.bench.update(this.weapons);
+  }
+
+  private readDrive(): DriveInput {
+    const d = this.drive;
+    if (this.benchTime >= 0) {
+      // The test drives a wide circle, so every run measures the same thing.
+      d.forward = 1;
+      d.right = this.steering === 'tank' ? 0.35 : Math.sin(this.stats.time * 0.8);
+      d.dash = false;
+      if (this.steering === 'arcade') d.forward = Math.cos(this.stats.time * 0.8);
+    } else {
+      d.forward = this.input.forward;
+      d.right = this.input.right;
+      d.dash = this.input.takeDash();
+    }
+    return d;
+  }
+
+  private step(dt: number): void {
+    const c = this.tank.control;
+    this.stats.time += dt;
+    this.tank.update(this.readDrive(), dt);
+    this.wallNotice -= dt;
+    if (c.atWall && this.wallNotice <= 0) {
+      this.wallNotice = 4;
+      this.hud.message('Edge of the battlefield');
+    }
+    this.director.update(this.stats.time);
+    this.spawner.update(dt, c.x, c.z);
+    this.enemies.update(dt, c);
+    if (!this.state.is('PLAYING')) return;
+    this.weaponContext.hullYaw = c.yaw;
+    this.weapons.update(this.weaponContext, dt);
+    this.projectiles.update(dt);
+    this.pickups.update(dt, c.x, c.z);
+    this.effects.update(dt);
+    if (!this.bossNotice && this.stats.time >= RUN.bossSpawnTime) {
+      this.bossNotice = true;
+      this.hud.message('15:00. The final boss arrives here in phase 5', 6);
+    }
+  }
+
+  render(): void {
+    const c = this.tank.control;
+    // Move the shadow map in whole texels, or shadow edges shimmer.
+    const texel = 68 / 2048;
+    const x = Math.round(c.x / texel) * texel;
+    const z = Math.round(c.z / texel) * texel;
+    this.sun.target.position.set(x, 0, z);
+    this.sun.position.set(x, 0, z).add(SUN);
+    this.renderer.render(this.scene, this.rig.camera);
+  }
+
+  private updateReadout(dt: number): void {
+    this.readoutTimer -= dt;
+    if (this.readout.hidden || this.readoutTimer > 0) return;
+    this.readoutTimer = 0.25;
+    const r = this.renderer.info.render;
+    this.readout.textContent = [
+      `FPS          ${this.fps.toFixed(0)}`,
+      `CPU work     ${this.workMs.toFixed(1)} ms`,
+      `Enemies      ${this.enemies.count}`,
+      `Projectiles  ${this.projectiles.count}`,
+      `Effects      ${this.effects.activeCount}`,
+      `XP shards    ${this.pickups.count}`,
+      `Draw calls   ${r.calls}`,
+      `Triangles    ${Math.round(r.triangles / 1000)}k`,
+    ].join('\n');
+  }
+}
