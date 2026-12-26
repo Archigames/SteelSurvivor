@@ -156,7 +156,11 @@ export interface WeaponRankDefinition {
   burnTime?: number;
   /** Flame-on time, or railgun charge-up time. */
   duration?: number;
+  /** Extra damage while driving fast, as a fraction. Set by a synergy. */
+  rush?: number;
 }
+
+export type Rarity = 'common' | 'rare';
 
 export interface WeaponDefinition {
   id: WeaponId;
@@ -170,12 +174,14 @@ export interface WeaponDefinition {
   /** Units per second, for weapons with travelling shots. */
   projectileSpeed: number;
   minRange?: number;
+  rarity: Rarity;
   ranks: WeaponRankDefinition[];
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   cannon: {
     id: 'cannon',
+    rarity: 'common',
     name: 'Main Cannon',
     short: 'Cannon',
     description: 'Heavy shell with a small blast.',
@@ -190,6 +196,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   autocannon: {
     id: 'autocannon',
+    rarity: 'common',
     name: 'Twin Autocannon',
     short: 'Autocannon',
     description: 'Fast bursts at the nearest enemy.',
@@ -204,6 +211,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   rockets: {
     id: 'rockets',
+    rarity: 'common',
     name: 'Rocket Pods',
     short: 'Rockets',
     description: 'Homing rockets that hit groups.',
@@ -218,6 +226,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   flamethrower: {
     id: 'flamethrower',
+    rarity: 'common',
     name: 'Flamethrower',
     short: 'Flamer',
     description: 'Short cone of fire that keeps burning.',
@@ -232,6 +241,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   tesla: {
     id: 'tesla',
+    rarity: 'rare',
     name: 'Tesla Coil',
     short: 'Tesla',
     description: 'Lightning that jumps between enemies.',
@@ -246,6 +256,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   mortar: {
     id: 'mortar',
+    rarity: 'common',
     name: 'Mortar',
     short: 'Mortar',
     description: 'Lobs shells into distant crowds.',
@@ -261,6 +272,7 @@ export const WEAPONS: Record<WeaponId, WeaponDefinition> = {
   },
   railgun: {
     id: 'railgun',
+    rarity: 'rare',
     name: 'Railgun',
     short: 'Railgun',
     description: 'Charges, then cuts through a whole line.',
@@ -282,6 +294,68 @@ export const MOUNTED_WEAPONS: MountedWeaponId[] = [
   'tesla',
   'mortar',
   'railgun',
+];
+
+/* ------------------------------------------------------------------ */
+/* Progression                                                         */
+/* ------------------------------------------------------------------ */
+
+/** XP for the next level is base + linear * level + quadratic * level^2. */
+export const LEVELS = { base: 5, linear: 3, quadratic: 0.26 };
+
+export const OFFERS = {
+  count: 3,
+  newWeapon: 3,
+  weaponRank: 3,
+  vehicle: 1.6,
+  /** At zero health. Scales down to nothing at full health. */
+  repair: 6,
+  rarity: { common: 1, rare: 0.6 } as Record<Rarity, number>,
+};
+
+export type VehicleUpgradeId = 'armor' | 'engine' | 'tracks' | 'optics' | 'loader' | 'targeting' | 'booster';
+
+export interface UpgradeDefinition {
+  id: VehicleUpgradeId;
+  name: string;
+  effect: string;
+  /** Effect per rank. TankStats.ts says what each number changes. */
+  amount: number;
+  secondary?: number;
+  accent: number;
+}
+
+/** Every vehicle upgrade has MAX_RANK ranks and adds parts to the tank. */
+export const VEHICLE_UPGRADES: Record<VehicleUpgradeId, UpgradeDefinition> = {
+  armor: { id: 'armor', name: 'Reinforced Armor', effect: '+25 maximum armor, and hits do 10% less damage.', amount: 25, secondary: 0.1, accent: 0x9fb06a },
+  engine: { id: 'engine', name: 'Engine Tuning', effect: '+10% top speed and acceleration.', amount: 0.1, accent: 0xd98b3a },
+  tracks: { id: 'tracks', name: 'Improved Tracks', effect: '+15% turning speed and grip.', amount: 0.15, accent: 0xd8b04a },
+  optics: { id: 'optics', name: 'XP Optics', effect: 'Collects XP from 35% further away.', amount: 0.35, accent: 0x35d99a },
+  loader: { id: 'loader', name: 'Rapid Loader', effect: 'All weapons reload 9% faster.', amount: 0.09, accent: 0xe0b848 },
+  targeting: { id: 'targeting', name: 'Targeting Computer', effect: '+10% range for all weapons.', amount: 0.1, accent: 0x7fd4ff },
+  booster: { id: 'booster', name: 'Emergency Booster', effect: 'Dash recharges 1.5 s sooner and lasts longer.', amount: 1.5, secondary: 0.05, accent: 0xff7a3a },
+};
+export const VEHICLE_UPGRADE_IDS = Object.keys(VEHICLE_UPGRADES) as VehicleUpgradeId[];
+
+export const REPAIR = { name: 'Field Repairs', effect: 'Restores 45 armor now.', amount: 45, accent: 0xf1ead8 };
+/** Restored when a level-up finds nothing left to offer. */
+export const MAXED_OUT_REPAIR = 15;
+
+/** A vehicle upgrade that also improves one weapon. Values are per rank. */
+export interface Synergy {
+  upgrade: VehicleUpgradeId;
+  weapon: MountedWeaponId;
+  text: string;
+  stat: 'blast' | 'chains' | 'pierce' | 'rush';
+  mode: 'add' | 'scale';
+  amount: number;
+}
+
+export const SYNERGIES: Synergy[] = [
+  { upgrade: 'targeting', weapon: 'rockets', text: '+10% blast radius', stat: 'blast', mode: 'scale', amount: 0.1 },
+  { upgrade: 'targeting', weapon: 'railgun', text: 'hits 2 more enemies', stat: 'pierce', mode: 'add', amount: 2 },
+  { upgrade: 'loader', weapon: 'tesla', text: '+1 lightning jump', stat: 'chains', mode: 'add', amount: 1 },
+  { upgrade: 'engine', weapon: 'flamethrower', text: '+20% damage while driving fast', stat: 'rush', mode: 'add', amount: 0.2 },
 ];
 
 /* ------------------------------------------------------------------ */

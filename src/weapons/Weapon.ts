@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { MAX_RANK, type WeaponDefinition, type WeaponRankDefinition } from '../game/GameConfig';
+import { MAX_RANK, SYNERGIES, type WeaponDefinition, type WeaponRankDefinition } from '../game/GameConfig';
+import { computeStats, noUpgrades, type PlayerStats, type UpgradeRanks } from '../player/TankStats';
 import type { Enemy } from '../enemies/Enemy';
 import type { EnemyManager } from '../enemies/EnemyManager';
 import type { Effects } from '../world/Effects';
@@ -14,6 +15,19 @@ export interface WeaponContext {
   effects: Effects;
   /** Hull heading. Weapons hold their aim in world space while it turns. */
   hullYaw: number;
+  /** Hull speed as a share of the base top speed. */
+  speedRatio: number;
+}
+
+/** Vehicle upgrades, as weapons see them. One object is shared by all. */
+export interface WeaponModifiers {
+  player: PlayerStats;
+  ranks: UpgradeRanks;
+}
+
+export function noModifiers(): WeaponModifiers {
+  const ranks = noUpgrades();
+  return { ranks, player: computeStats(ranks) };
 }
 
 const ATTACH_TIME = 0.5;
@@ -40,13 +54,29 @@ export abstract class Weapon {
   protected readonly origin = new THREE.Vector3();
   protected readonly muzzle = new THREE.Vector3();
 
-  constructor(readonly def: WeaponDefinition, protected readonly mount: THREE.Object3D) {}
+  constructor(readonly def: WeaponDefinition, protected readonly mount: THREE.Object3D) {
+    this.stats = def.ranks[0];
+  }
 
   protected abstract buildModel(rank: number): WeaponModel;
   protected abstract attack(ctx: WeaponContext, dt: number, aligned: boolean): void;
 
-  get stats(): WeaponRankDefinition {
-    return this.def.ranks[this.rank - 1];
+  /** Numbers for the current rank, with vehicle upgrades and synergies applied. */
+  stats: WeaponRankDefinition;
+  modifiers: WeaponModifiers = noModifiers();
+
+  refreshStats(): void {
+    const base = this.def.ranks[this.rank - 1];
+    const { player, ranks } = this.modifiers;
+    const s: WeaponRankDefinition = { ...base, cooldown: base.cooldown * player.reload, range: base.range * player.range };
+    if (base.interval) s.interval = base.interval * player.reload;
+    for (const y of SYNERGIES) {
+      const rank = ranks[y.upgrade];
+      if (y.weapon !== this.def.id || !rank) continue;
+      const value = s[y.stat] ?? 0;
+      s[y.stat] = y.mode === 'add' ? value + y.amount * rank : value * (1 + y.amount * rank);
+    }
+    this.stats = s;
   }
 
   /** Current target. Public so tests can compare it with the barrel. */
@@ -78,6 +108,7 @@ export abstract class Weapon {
   }
 
   private rebuild(): void {
+    this.refreshStats();
     const old = this.model as WeaponModel | undefined;
     this.model = this.buildModel(this.rank);
     this.model.yaw.rotation.y = old ? old.yaw.rotation.y : 0;
@@ -96,6 +127,7 @@ export abstract class Weapon {
 
   update(ctx: WeaponContext, dt: number): void {
     this.mount.getWorldPosition(this.origin);
+    ctx.enemies.source = this.def.id;
     this.animate(ctx, dt);
     this.model.update(dt);
     this.cooldown -= dt;

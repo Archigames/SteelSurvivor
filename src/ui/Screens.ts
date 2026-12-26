@@ -1,7 +1,9 @@
 import type { GameState } from '../game/GameState';
+import { MAX_RANK } from '../game/GameConfig';
+import type { WeaponManager } from '../weapons/WeaponManager';
 import { formatTime, type RunStats } from '../progression/RunStats';
 import type { FrameReport } from '../utils/Performance';
-import { button, h } from './dom';
+import { button, h, hex, pips } from './dom';
 
 export interface ScreenActions {
   start(): void;
@@ -26,6 +28,7 @@ export class Screens {
   private readonly pause: HTMLElement;
   private readonly over: HTMLElement;
   private readonly overStats = h('dl', 'stats');
+  private readonly overWeapons = h('ul', 'loadout');
   private readonly result: HTMLElement;
   private readonly resultStats = h('dl', 'stats');
   private showingResult = false;
@@ -34,7 +37,7 @@ export class Screens {
     this.menu = h('section', 'screen menu', [
       h('div', 'menu-body', [
         h('h1', '', 'IRON SWARM'),
-        h('p', 'lead', 'You are the tank. Every weapon you find gets bolted on.'),
+        h('p', 'lead', 'You are the tank. Level up, and bolt on another weapon.'),
         button('Start run', 'primary', () => actions.start()),
         this.controls(),
       ]),
@@ -44,7 +47,7 @@ export class Screens {
       button('Restart run', '', () => actions.restart()),
       this.controls(),
     ]);
-    this.over = this.panel('Tank destroyed', [this.overStats, button('Restart run', 'primary', () => actions.restart())]);
+    this.over = this.panel('Tank destroyed', [this.overStats, this.overWeapons, button('Restart run', 'primary', () => actions.restart())]);
     this.result = this.panel('Performance result', [this.resultStats, button('Back to a fresh run', 'primary', () => actions.restart())]);
     this.root.append(this.menu, this.pause, this.over, this.result);
     this.show('MENU');
@@ -59,8 +62,8 @@ export class Screens {
     return h('ul', 'controls', [
       row(['W', 'A', 'S', 'D'], 'Drive. Arrow keys work too'),
       row(['Space'], 'Dash'),
-      row(['1', '–', '7'], 'Add or upgrade a weapon'),
-      row(['T'], 'Test bench'),
+      row(['1', '2', '3'], 'Choose an upgrade when you level up'),
+      row(['T'], 'Test bench with performance test'),
       row(['F'], 'Performance readout'),
       row(['Esc', 'P'], 'Pause'),
       row(['Controller'], 'Left stick drives, A dashes, Start pauses'),
@@ -80,13 +83,30 @@ export class Screens {
     this.result.hidden = !this.showingResult;
   }
 
-  fillGameOver(stats: RunStats, weapons: string): void {
+  fillRunEnd(stats: RunStats, level: number, weapons: WeaponManager): void {
     this.fill(this.overStats, [
       ['Survived', formatTime(stats.time)],
       ['Enemies destroyed', String(stats.kills)],
-      ['XP collected', String(stats.xp)],
-      ['Weapons', weapons],
+      ['Level', String(level)],
+      ['Final boss', 'Not reached'],
     ]);
+    const total = Math.max(1, [...stats.damage.values()].reduce((a, b) => a + b, 0));
+    const list = [weapons.cannon, ...weapons.slots]
+      .filter((w) => w !== null)
+      .map((w) => ({ w, damage: stats.damage.get(w.def.id) ?? 0 }))
+      .sort((a, b) => b.damage - a.damage);
+    this.overWeapons.replaceChildren(
+      ...list.map(({ w, damage }) => {
+        const bar = h('i');
+        bar.style.transform = `scaleX(${damage / total})`;
+        const row = h('li', '', [
+          h('span', '', w.def.name), pips(w.rank, MAX_RANK), h('div', 'track', [bar]),
+          h('b', '', `${Math.round((damage / total) * 100)}% damage`),
+        ]);
+        row.style.setProperty('--accent', hex(w.def.accent));
+        return row;
+      }),
+    );
   }
 
   showResult(r: BenchmarkResult): void {

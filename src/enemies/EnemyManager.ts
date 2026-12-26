@@ -1,4 +1,4 @@
-import { ENEMIES, LIMITS, PLAYER, type EnemyId } from '../game/GameConfig';
+import { ENEMIES, LIMITS, PLAYER, type EnemyId, type WeaponId } from '../game/GameConfig';
 import type { CollisionWorld } from '../game/CollisionWorld';
 import type { Effects } from '../world/Effects';
 import { TAU, turnToward, yawTo } from '../utils/MathUtils';
@@ -16,6 +16,8 @@ export interface EnemyTarget {
 }
 
 export interface EnemyEvents {
+  /** `amount` never counts more than the health that was left. */
+  onDamaged(source: WeaponId, amount: number): void;
   onKilled(enemy: Enemy): void;
   onContact(enemy: Enemy): void;
 }
@@ -28,6 +30,8 @@ export class EnemyManager {
   /** The first `count` entries are in play; an entry can die mid-frame. */
   readonly list: Enemy[] = Array.from({ length: LIMITS.maxEnemies }, () => new Enemy());
   count = 0;
+  /** Weapon that gets credit for the next damage. Set by the attacker. */
+  source: WeaponId = 'cannon';
   private serial = 0;
   private readonly heads = new Int32Array(GRID * GRID).fill(-1);
   private readonly next = new Int32Array(LIMITS.maxEnemies);
@@ -109,6 +113,7 @@ export class EnemyManager {
 
   damage(e: Enemy, amount: number, dirX = 0, dirZ = 0, knock = 0, flash = 1): void {
     if (!e.alive) return;
+    this.events.onDamaged(this.source, Math.min(amount, e.health));
     e.health -= amount;
     e.flash = Math.max(e.flash, flash);
     e.kx += (dirX * knock) / e.def.mass;
@@ -166,6 +171,7 @@ export class EnemyManager {
     e.attackTimer -= dt;
     if (e.burnTime > 0) {
       e.burnTime -= dt;
+      this.source = 'flamethrower';
       if (Math.random() < dt * 14) this.effects.burning(e.x, e.z);
       this.damage(e, e.burnDps * dt, 0, 0, 0, 0);
       if (!e.alive) return;

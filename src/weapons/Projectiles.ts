@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LIMITS } from '../game/GameConfig';
+import { LIMITS, type WeaponId } from '../game/GameConfig';
 import type { Enemy } from '../enemies/Enemy';
 import type { EnemyManager } from '../enemies/EnemyManager';
 import { ModelBuilder, tubeZ } from '../render/ModelBuilder';
@@ -23,6 +23,7 @@ class Projectile {
   life = 0;
   age = 0;
   damage = 0;
+  source: WeaponId = 'cannon';
   blast = 0;
   pierce = 0;
   hits: number[] = [];
@@ -94,6 +95,7 @@ export class Projectiles {
     if (this.count >= LIMITS.projectiles) return null;
     const p = this.items[this.count++];
     p.kind = kind;
+    p.source = this.enemies.source;
     p.x = p.sx = from.x;
     p.y = p.sy = from.y;
     p.z = p.sz = from.z;
@@ -143,6 +145,7 @@ export class Projectiles {
     while (n < this.count) {
       const p = this.items[n];
       p.age += dt;
+      this.enemies.source = p.source;
       const done = p.kind === 'mortar' ? this.moveMortar(p) : this.moveDirect(p, dt);
       if (done) {
         const last = --this.count;

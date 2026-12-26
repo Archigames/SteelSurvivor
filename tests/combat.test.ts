@@ -19,7 +19,7 @@ function arena() {
   const effects = new Effects(scene);
   let kills = 0;
   let contacts = 0;
-  const enemies = new EnemyManager(collision, effects, { onKilled: () => kills++, onContact: () => contacts++ });
+  const enemies = new EnemyManager(collision, effects, { onDamaged: () => {}, onKilled: () => kills++, onContact: () => contacts++ });
   const projectiles = new Projectiles(scene, enemies, effects);
   const model = new TankModel();
   scene.add(model.root);
@@ -30,7 +30,7 @@ function arena() {
     model.root.rotation.y = tank.yaw;
     model.root.updateMatrixWorld(true);
     enemies.update(DT, tank);
-    const ctx = { enemies, projectiles, effects, hullYaw: tank.yaw };
+    const ctx = { enemies, projectiles, effects, hullYaw: tank.yaw, speedRatio: 0 };
     if (only) weapons.get(only)!.update(ctx, DT);
     else weapons.update(ctx, DT);
     projectiles.update(DT);

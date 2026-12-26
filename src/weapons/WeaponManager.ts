@@ -1,7 +1,7 @@
 import { HARDPOINTS, MAX_RANK, type MountedWeaponId, type WeaponId } from '../game/GameConfig';
 import type { TankModel } from '../player/TankModel';
 import { MainCannon } from './modules/MainCannon';
-import type { Weapon, WeaponContext } from './Weapon';
+import { noModifiers, type Weapon, type WeaponContext, type WeaponModifiers } from './Weapon';
 import { WEAPON_CLASSES } from './WeaponRegistry';
 
 /** Owns the main cannon and the six hardpoints. */
@@ -10,6 +10,7 @@ export class WeaponManager {
   readonly slots: (Weapon | null)[] = HARDPOINTS.map(() => null);
   /** Increases on every loadout change, so the HUD knows when to redraw. */
   revision = 0;
+  private modifiers = noModifiers();
 
   constructor(private readonly tank: TankModel) {
     this.cannon = new MainCannon(tank.turretMount);
@@ -38,6 +39,7 @@ export class WeaponManager {
       const slot = this.slots.indexOf(null);
       if (slot < 0) return false;
       const weapon = new WEAPON_CLASSES[id as MountedWeaponId](this.tank.hardpoints[slot]);
+      weapon.modifiers = this.modifiers;
       // Stagger first shots so the weapons do not all fire on the same frame.
       weapon.attach(1, hullYaw, animate, slot * 0.13);
       this.slots[slot] = weapon;
@@ -45,6 +47,19 @@ export class WeaponManager {
     }
     this.revision++;
     return true;
+  }
+
+  get freeMounts(): number {
+    return this.slots.filter((w) => !w).length;
+  }
+
+  setModifiers(m: WeaponModifiers): void {
+    this.modifiers = m;
+    for (const w of [this.cannon, ...this.slots]) {
+      if (!w) continue;
+      w.modifiers = m;
+      w.refreshStats();
+    }
   }
 
   reset(): void {

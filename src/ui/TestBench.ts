@@ -4,6 +4,8 @@ import { button, h, hex, pips } from './dom';
 
 export interface BenchActions {
   acquire(id: WeaponId): void;
+  levelUp(): void;
+  heal(): void;
   maxAll(): void;
   stripAll(): void;
   toggleGod(): boolean;
@@ -17,8 +19,8 @@ export interface BenchActions {
 export const BENCH_ORDER: WeaponId[] = [...MOUNTED_WEAPONS, 'cannon'];
 
 /**
- * Stand-in for level-ups until phase 4: hands out weapons and ranks on demand,
- * and holds the performance test.
+ * Development tools: hands out weapons and ranks on demand, and holds the
+ * performance test. The number keys work only while it is open.
  */
 export class TestBench {
   readonly root = h('aside', 'bench');
@@ -35,7 +37,9 @@ export class TestBench {
       h('header', '', [h('strong', '', 'Test bench'), h('kbd', '', 'T')]),
       this.rows,
       h('div', 'grid', [
-        button('Max everything', '', () => actions.maxAll()),
+        button('Level up', '', () => actions.levelUp()),
+        button('Heal', '', () => actions.heal()),
+        button('Max weapons', '', () => actions.maxAll()),
         button('Strip weapons', '', () => actions.stripAll()),
         toggle('Invincible', () => actions.toggleGod()),
         toggle('Stop spawns', () => actions.toggleSpawning()),

@@ -1,4 +1,5 @@
-import { MAX_RANK, PLAYER, RUN } from '../game/GameConfig';
+import { MAX_RANK, RUN } from '../game/GameConfig';
+import type { ExperienceSystem } from '../progression/ExperienceSystem';
 import { formatTime, type RunStats } from '../progression/RunStats';
 import type { Tank } from '../player/Tank';
 import type { WeaponManager } from '../weapons/WeaponManager';
@@ -10,7 +11,8 @@ export class HUD {
   private readonly timer = h('div', 'timer', '00:00');
   private readonly goal = h('div', 'goal');
   private readonly kills = h('b', '', '0');
-  private readonly xp = h('b', '', '0');
+  private readonly level = h('b', '', '1');
+  private readonly xpFill = h('i');
   private readonly hpFill = h('i');
   private readonly hpText = h('b');
   private readonly dashFill = h('i');
@@ -26,10 +28,11 @@ export class HUD {
   constructor() {
     this.root.append(
       this.vignette,
+      h('div', 'xpbar', [this.xpFill]),
       h('div', 'top', [this.timer, this.goal]),
       h('div', 'score', [
         h('div', '', [h('span', '', 'Kills'), this.kills]),
-        h('div', '', [h('span', '', 'XP'), this.xp]),
+        h('div', '', [h('span', '', 'Level'), this.level]),
       ]),
       h('div', 'status', [this.health, this.dash]),
       this.weapons,
@@ -60,7 +63,8 @@ export class HUD {
     this.toast.classList.remove('show');
   }
 
-  update(dt: number, stats: RunStats, tank: Tank, weapons: WeaponManager): void {
+  update(dt: number, stats: RunStats, tank: Tank, weapons: WeaponManager, xp: ExperienceSystem): void {
+    const { maxHealth, dashCooldown } = tank.stats;
     const second = Math.floor(stats.time);
     if (this.changed('time', second)) {
       this.timer.textContent = formatTime(stats.time);
@@ -68,14 +72,18 @@ export class HUD {
       this.goal.textContent = left > 0 ? `Final boss in ${formatTime(left)}` : 'Final boss due';
     }
     if (this.changed('kills', stats.kills)) this.kills.textContent = String(stats.kills);
-    if (this.changed('xp', stats.xp)) this.xp.textContent = String(stats.xp);
+    // Levels that still wait for a choice do not count yet.
+    const level = xp.level - xp.pending;
+    if (this.changed('level', level)) this.level.textContent = String(level);
+    const filled = Math.round((xp.progress / xp.needed) * 200) / 200;
+    if (this.changed('xp', filled)) this.xpFill.style.transform = `scaleX(${filled})`;
     const hp = Math.ceil(tank.health);
-    if (this.changed('hp', hp)) {
-      this.hpFill.style.transform = `scaleX(${tank.health / PLAYER.maxHealth})`;
-      this.hpText.textContent = `${hp} / ${PLAYER.maxHealth}`;
-      this.health.classList.toggle('low', hp <= PLAYER.maxHealth * 0.3);
+    if (this.changed('hp', hp + maxHealth * 1000)) {
+      this.hpFill.style.transform = `scaleX(${tank.health / maxHealth})`;
+      this.hpText.textContent = `${hp} / ${maxHealth}`;
+      this.health.classList.toggle('low', hp <= maxHealth * 0.3);
     }
-    const ready = Math.round((1 - tank.control.dashCooldown / PLAYER.dashCooldown) * 100);
+    const ready = Math.round((1 - tank.control.dashCooldown / dashCooldown) * 100);
     if (this.changed('dash', ready)) {
       this.dashFill.style.transform = `scaleX(${ready / 100})`;
       this.dash.classList.toggle('ready', ready >= 100);
@@ -83,7 +91,7 @@ export class HUD {
     if (this.changed('weapons', weapons.revision)) this.drawWeapons(weapons);
 
     this.hurt = Math.max(0, this.hurt - dt * 2.4);
-    const low = hp > 0 && hp <= PLAYER.maxHealth * 0.3 ? 0.35 : 0;
+    const low = hp > 0 && hp <= maxHealth * 0.3 ? 0.35 : 0;
     const v = Math.round(Math.max(this.hurt, low) * 50) / 50;
     if (this.changed('hurt', v)) this.vignette.style.opacity = String(v);
     if (this.toastTimer > 0 && (this.toastTimer -= dt) <= 0) this.toast.classList.remove('show');

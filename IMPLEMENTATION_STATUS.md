@@ -17,11 +17,16 @@ tank steering on the keyboard, arcade steering on a controller, dash, pause.
 ## Phase 2: combat (done)
 
 Grunt enemy, packs spawning off screen, automatic main cannon, damage both ways, XP shards, game over, restart.
-XP is counted but does nothing until phase 4.
 
 ## Phase 3: mounted weapons (done)
 
 Six hardpoints, six weapons with three ranks each, attach and upgrade animations, test bench, performance test.
+
+## Phase 4: progression (done)
+
+XP thresholds, three-card level-up screen (mouse, keys 1 to 3, arrows or controller), seven vehicle upgrades with
+visible parts, field repairs, four weapon bonuses, and run statistics with damage per weapon. A new weapon is always
+among the cards while a mount is free.
 
 ## How it was checked
 
@@ -37,9 +42,10 @@ Six hardpoints, six weapons with three ranks each, attach and upgrade animations
   Weaker graphics cards have not been measured.
 - Controller support was checked with a simulated gamepad only.
 - No sound yet (phase 6).
-- Balance is provisional until level-ups set the pace of upgrades.
+- Pace was tuned with a driving bot: sensible picks reach about level 29 near 15:00, random picks die around 8 to
+  10 minutes. It has not been tuned with people yet, and more enemy types will change it.
 - At 15:00 a message marks where the boss will arrive. The run carries on, so it cannot be won yet.
 
 ## Next
 
-Phase 4: level-ups with three choices, vehicle upgrades and run statistics.
+Phase 5: the remaining enemy types, elites and the final boss at 15:00.

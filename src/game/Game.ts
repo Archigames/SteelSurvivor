@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { MAX_RANK, MOUNTED_WEAPONS, RUN, type WeaponId } from './GameConfig';
+import { MAX_RANK, MAXED_OUT_REPAIR, MOUNTED_WEAPONS, PLAYER, REPAIR, RUN, type WeaponId } from './GameConfig';
 import { StateController, type GameState } from './GameState';
 import { CollisionWorld } from './CollisionWorld';
 import { DifficultyDirector } from './DifficultyDirector';
@@ -11,6 +11,8 @@ import type { DriveInput } from '../player/TankController';
 import { EnemyManager } from '../enemies/EnemyManager';
 import { EnemyRenderer } from '../enemies/EnemyRenderer';
 import { EnemySpawner } from '../enemies/EnemySpawner';
+import { ExperienceSystem } from '../progression/ExperienceSystem';
+import { rollChoices, type BuildState, type Choice } from '../progression/UpgradeManager';
 import { Pickups } from '../progression/Pickups';
 import { RunStats } from '../progression/RunStats';
 import { Projectiles } from '../weapons/Projectiles';
@@ -21,6 +23,8 @@ import { CameraRig } from '../world/CameraRig';
 import { Effects } from '../world/Effects';
 import { HUD } from '../ui/HUD';
 import { Screens } from '../ui/Screens';
+import { Thumbnails } from '../ui/Thumbnails';
+import { UpgradeScreen } from '../ui/UpgradeScreen';
 import { BENCH_ORDER, TestBench } from '../ui/TestBench';
 import { h } from '../ui/dom';
 import { FrameRecorder } from '../utils/Performance';
@@ -45,6 +49,7 @@ export class Game {
   readonly spawner: EnemySpawner;
   readonly director = new DifficultyDirector();
   readonly stats = new RunStats();
+  readonly experience = new ExperienceSystem();
   readonly state = new StateController((next, prev) => this.onState(next, prev));
 
   private readonly enemyRenderer: EnemyRenderer;
@@ -53,6 +58,7 @@ export class Game {
   private readonly controller = new Controller();
   private readonly hud = new HUD();
   private readonly screens: Screens;
+  private readonly upgradeScreen: UpgradeScreen;
   private readonly bench: TestBench;
   private readonly readout = h('pre', 'readout');
   private readonly recorder = new FrameRecorder();
@@ -81,6 +87,7 @@ export class Game {
     this.tank = new Tank(this.collision, this.effects);
     this.scene.add(this.tank.model.root);
     this.enemies = new EnemyManager(this.collision, this.effects, {
+      onDamaged: (source, amount) => this.stats.addDamage(source, amount),
       onKilled: (e) => {
         this.stats.kills++;
         this.pickups.drop(e.x, e.z, e.def.xp);
@@ -90,9 +97,13 @@ export class Game {
     this.enemyRenderer = new EnemyRenderer(this.scene);
     this.projectiles = new Projectiles(this.scene, this.enemies, this.effects);
     this.weapons = new WeaponManager(this.tank.model);
-    this.pickups = new Pickups(this.scene, this.effects, (xp) => (this.stats.xp += xp));
+    this.pickups = new Pickups(this.scene, this.effects, (xp) => {
+      this.stats.xp += xp;
+      this.experience.add(xp);
+    });
     this.spawner = new EnemySpawner(this.enemies, this.director, this.rig.camera, this.collision);
-    this.weaponContext = { enemies: this.enemies, projectiles: this.projectiles, effects: this.effects, hullYaw: 0 };
+    this.weaponContext = { enemies: this.enemies, projectiles: this.projectiles, effects: this.effects, hullYaw: 0, speedRatio: 0 };
+    this.upgradeScreen = new UpgradeScreen(new Thumbnails(this.renderer, this.scene.environment), (c) => this.choose(c));
 
     this.screens = new Screens({
       start: () => this.startRun(),
@@ -101,6 +112,8 @@ export class Game {
     });
     this.bench = new TestBench({
       acquire: (id) => this.acquire(id),
+      levelUp: () => this.experience.add(this.experience.needed - this.experience.progress),
+      heal: () => this.tank.repair(this.tank.stats.maxHealth),
       maxAll: () => this.maxAll(true),
       stripAll: () => this.weapons.reset(),
       toggleGod: () => (this.tank.godMode = !this.tank.godMode),
@@ -112,7 +125,7 @@ export class Game {
       benchmark: () => this.startBenchmark(),
     });
     this.readout.hidden = true;
-    ui.append(this.hud.root, this.bench.root, this.readout, this.screens.root);
+    ui.append(this.hud.root, this.bench.root, this.readout, this.upgradeScreen.root, this.screens.root);
     this.input = new Input((code) => this.onKey(code), (z) => this.rig.addZoom(z));
 
     window.addEventListener('resize', () => this.resize());
@@ -170,6 +183,8 @@ export class Game {
 
   private clearRun(): void {
     this.stats.reset();
+    this.experience.reset();
+    this.upgradeScreen.close();
     this.tank.reset();
     this.tank.godMode = false;
     this.enemies.clear();
@@ -177,6 +192,7 @@ export class Game {
     this.pickups.clear();
     this.effects.clear();
     this.weapons.reset();
+    this.applyUpgrades();
     this.director.update(0);
     this.spawner.reset();
     this.bench.resetToggles();
@@ -198,7 +214,7 @@ export class Game {
   startRun(): void {
     this.clearRun();
     this.state.set('PLAYING');
-    this.hud.message('Press 1 to 7 to add and upgrade weapons', 5);
+    this.hud.message('Destroy enemies and collect their green shards to level up', 5);
   }
 
   startBenchmark(): void {
@@ -230,6 +246,55 @@ export class Game {
     this.state.set('PAUSED');
   }
 
+  /* ----------------------------- level-ups ------------------------------ */
+
+  private buildState(): BuildState {
+    return {
+      weaponRank: (id) => this.weapons.rankOf(id),
+      freeMounts: this.weapons.freeMounts,
+      upgrades: this.tank.upgrades,
+      healthRatio: this.tank.health / this.tank.stats.maxHealth,
+      level: this.experience.level - this.experience.pending + 1,
+    };
+  }
+
+  /** Opens the next waiting level-up. The run is frozen until a choice is made. */
+  private openLevelUp(): void {
+    const build = this.buildState();
+    const choices = rollChoices(build);
+    this.experience.pending--;
+    if (!choices.length) {
+      this.tank.repair(MAXED_OUT_REPAIR);
+      return;
+    }
+    this.state.set('LEVEL_UP');
+    this.upgradeScreen.open(choices, build, build.level, this.experience.pending);
+  }
+
+  private choose(c: Choice): void {
+    const t = this.tank.control;
+    if (c.kind === 'weapon') this.acquire(c.id);
+    else if (c.kind === 'repair') this.tank.repair(REPAIR.amount);
+    else {
+      this.tank.upgrade(c.id);
+      this.applyUpgrades();
+    }
+    if (c.kind !== 'weapon') {
+      this.effects.sparks(t.x, 2, t.z, 26, 8);
+      this.effects.ring(t.x, t.z, 3, 10, 0.45, 0.9, [1, 0.85, 0.42]);
+    }
+    // A moment to find your bearings before anything can hurt you.
+    this.tank.invulnerable = Math.max(this.tank.invulnerable, 1);
+    this.state.set('PLAYING');
+    if (this.experience.pending > 0) this.openLevelUp();
+  }
+
+  /** Hands the tank's current upgrades to everything that depends on them. */
+  private applyUpgrades(): void {
+    this.weapons.setModifiers({ player: this.tank.stats, ranks: this.tank.upgrades });
+    this.pickups.reach = this.tank.stats.pickup;
+  }
+
   private acquire(id: WeaponId): void {
     this.weapons.acquire(id, this.tank.control.yaw);
   }
@@ -241,13 +306,20 @@ export class Game {
 
   private onKey(code: string): void {
     const playing = this.state.is('PLAYING');
+    if (this.state.is('LEVEL_UP')) {
+      const n = /^(?:Digit|Numpad)([1-3])$/.exec(code);
+      if (n) this.upgradeScreen.choose(Number(n[1]) - 1);
+      else if (code === 'ArrowLeft' || code === 'KeyA') this.upgradeScreen.move(-1);
+      else if (code === 'ArrowRight' || code === 'KeyD') this.upgradeScreen.move(1);
+      return;
+    }
     if (code === 'Escape' || code === 'KeyP') {
       if (this.benchTime >= 0) this.startRun();
       else if (playing) this.state.set('PAUSED');
       else if (this.state.is('PAUSED')) this.state.set('PLAYING');
     } else if (code === 'KeyF') this.readout.hidden = !this.readout.hidden;
     else if (code === 'KeyT') this.bench.root.classList.toggle('open');
-    else if (playing && this.benchTime < 0) {
+    else if (playing && this.benchTime < 0 && this.bench.root.classList.contains('open')) {
       const n = /^(?:Digit|Numpad)([1-7])$/.exec(code);
       if (n) this.acquire(BENCH_ORDER[Number(n[1]) - 1]);
     }
@@ -263,8 +335,7 @@ export class Game {
       this.effects.explosion(c.x, c.z, 5);
       this.effects.explosion(c.x + 1, c.z - 1, 3);
       this.effects.shake(1);
-      const list = [this.weapons.cannon, ...this.weapons.slots].filter((w) => w !== null);
-      this.screens.fillGameOver(this.stats, list.map((w) => `${w.def.short} ${w.rank}`).join(', '));
+      this.screens.fillRunEnd(this.stats, this.experience.level, this.weapons);
       this.state.set('GAME_OVER');
     }
   }
@@ -317,14 +388,18 @@ export class Game {
     }
     const c = this.tank.control;
     this.rig.update(dt, c.x, c.z, c.vx, c.vz, this.effects.trauma, this.state.is('MENU'));
-    this.hud.update(dt, this.stats, this.tank, this.weapons);
+    this.hud.update(dt, this.stats, this.tank, this.weapons, this.experience);
     this.bench.update(this.weapons);
   }
 
   private readController(): void {
     const pad = this.controller;
     pad.poll();
-    if (pad.startPressed) this.onKey('Escape');
+    if (this.state.is('LEVEL_UP')) {
+      if (pad.step) this.upgradeScreen.move(pad.step);
+      if (pad.aPressed) this.upgradeScreen.confirm();
+      pad.aPressed = false;
+    } else if (pad.startPressed) this.onKey('Escape');
     else if (pad.aPressed && !this.state.is('PLAYING')) {
       this.screens.pressPrimary();
       // That press chose a button, so it must not also dash.
@@ -372,6 +447,7 @@ export class Game {
     this.enemies.update(dt, c);
     if (!this.state.is('PLAYING')) return;
     this.weaponContext.hullYaw = c.yaw;
+    this.weaponContext.speedRatio = Math.abs(c.speed) / PLAYER.maxForwardSpeed;
     this.weapons.update(this.weaponContext, dt);
     this.projectiles.update(dt);
     this.pickups.update(dt, c.x, c.z);
@@ -380,6 +456,8 @@ export class Game {
       this.bossNotice = true;
       this.hud.message('15:00. The final boss arrives here in phase 5', 6);
     }
+    // No choices during the performance test: it must run the same every time.
+    if (this.experience.pending > 0 && this.benchTime < 0) this.openLevelUp();
   }
 
   render(): void {

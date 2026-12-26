@@ -1,9 +1,10 @@
-import { PLAYER, type SteeringMode } from '../game/GameConfig';
+import { PLAYER, VEHICLE_UPGRADE_IDS, type SteeringMode, type VehicleUpgradeId } from '../game/GameConfig';
 import type { CollisionWorld } from '../game/CollisionWorld';
 import { clamp, damp } from '../utils/MathUtils';
 import { rand } from '../utils/Random';
 import type { Effects } from '../world/Effects';
 import { TankController, type DriveInput } from './TankController';
+import { computeStats, noUpgrades, type PlayerStats, type UpgradeRanks } from './TankStats';
 import { TankModel } from './TankModel';
 
 const TRACK_X = 1.72;
@@ -12,6 +13,8 @@ const TRACK_X = 1.72;
 export class Tank {
   readonly model = new TankModel();
   readonly control = new TankController();
+  upgrades: UpgradeRanks = noUpgrades();
+  stats: PlayerStats = computeStats(this.upgrades);
   health = PLAYER.maxHealth;
   invulnerable = 0;
   /** Test bench switch. */
@@ -29,16 +32,37 @@ export class Tank {
 
   reset(): void {
     this.control.reset();
-    this.health = PLAYER.maxHealth;
+    this.upgrades = noUpgrades();
+    for (const id of VEHICLE_UPGRADE_IDS) this.model.setUpgrade(id, 0);
+    this.applyUpgrades();
+    this.health = this.stats.maxHealth;
     this.invulnerable = 0;
     this.lean = this.roll = this.marks = 0;
     this.syncModel();
   }
 
+  /** Adds one rank. New armor arrives intact. */
+  upgrade(id: VehicleUpgradeId): void {
+    const before = this.stats.maxHealth;
+    this.upgrades[id]++;
+    this.applyUpgrades();
+    this.health += this.stats.maxHealth - before;
+    this.model.setUpgrade(id, this.upgrades[id]);
+  }
+
+  repair(amount: number): void {
+    this.health = Math.min(this.stats.maxHealth, this.health + amount);
+  }
+
+  private applyUpgrades(): void {
+    this.stats = computeStats(this.upgrades);
+    this.control.stats = this.stats;
+  }
+
   /** Returns true if damage was taken. */
   hit(amount: number): boolean {
     if (this.invulnerable > 0 || this.godMode || this.health <= 0) return false;
-    this.health = Math.max(0, this.health - amount);
+    this.health = Math.max(0, this.health - amount * this.stats.damageTaken);
     this.invulnerable = PLAYER.invulnerability;
     return true;
   }
@@ -81,7 +105,7 @@ export class Tank {
     }
 
     // Damage reads on the model: the engine smokes, then burns.
-    const ratio = this.health / PLAYER.maxHealth;
+    const ratio = this.health / this.stats.maxHealth;
     this.smokeTimer -= dt;
     if (ratio < 0.5 && this.health > 0 && this.smokeTimer <= 0) {
       this.smokeTimer = 0.05 + ratio * 0.25;
