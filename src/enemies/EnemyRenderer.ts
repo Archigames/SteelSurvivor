@@ -7,8 +7,8 @@ import { ENEMY_MODELS } from './EnemyModels';
 const SWARM_VERTEX = /* glsl */ `
 attribute vec4 aSwing;  // pivot y, pivot z, amplitude, phase offset
 attribute float aGlow;
-attribute vec3 iState;  // walk phase, hit flash, burning
-varying vec3 vState;
+attribute vec4 iState;  // walk phase, hit flash, burning, attack warning
+varying vec4 vState;
 varying float vGlow;
 vec3 swarmTurn(vec3 v) {
   float a = aSwing.z * sin(iState.x + aSwing.w);
@@ -41,7 +41,7 @@ interface Batch {
 
 /**
  * Draws each enemy type in one call. Limbs are animated in the vertex shader,
- * so a horde costs one matrix and three floats per enemy on the CPU.
+ * so a horde costs one matrix and four floats per enemy on the CPU.
  */
 export class EnemyRenderer {
   private readonly batches = {} as Record<EnemyId, Batch>;
@@ -51,11 +51,11 @@ export class EnemyRenderer {
     material.onBeforeCompile = (shader) => {
       patchVertex(shader);
       shader.fragmentShader =
-        'varying vec3 vState;\nvarying float vGlow;\n' +
+        'varying vec4 vState;\nvarying float vGlow;\n' +
         shader.fragmentShader.replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
-          totalEmissiveRadiance += vColor.rgb * vGlow * 3.0 + vec3(1.0, 0.85, 0.65) * vState.y * 0.6 + vec3(1.0, 0.28, 0.03) * vState.z * 0.28;`,
+          totalEmissiveRadiance += vColor.rgb * vGlow * (3.0 + vState.w * 9.0) + vec3(1.0, 0.12, 0.03) * vState.w * 0.16 + vec3(1.0, 0.85, 0.65) * vState.y * 0.6 + vec3(1.0, 0.28, 0.03) * vState.z * 0.28;`,
         );
     };
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -63,7 +63,7 @@ export class EnemyRenderer {
 
     for (const id of Object.keys(ENEMIES) as EnemyId[]) {
       const geometry = ENEMY_MODELS[id]();
-      const state = new THREE.InstancedBufferAttribute(new Float32Array(LIMITS.maxEnemies * 3), 3);
+      const state = new THREE.InstancedBufferAttribute(new Float32Array(LIMITS.maxEnemies * 4), 4);
       state.setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute('iState', state);
       const mesh = new THREE.InstancedMesh(geometry, material, LIMITS.maxEnemies);
@@ -93,7 +93,8 @@ export class EnemyRenderer {
       m[o + 4] = 0; m[o + 5] = e.scale; m[o + 6] = 0; m[o + 7] = 0;
       m[o + 8] = s; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
       m[o + 12] = e.x; m[o + 13] = 0; m[o + 14] = e.z; m[o + 15] = 1;
-      b.state.setXYZ(n, e.phase, e.flash, e.burnTime > 0 ? 1 : 0);
+      b.state.setXYZW(n, e.phase, e.flash * (e.def.id === 'boss' ? 0.25 : 1), // It is hit all the time.
+        e.burnTime > 0 ? 1 : 0, e.warn);
     }
     for (const id in this.batches) {
       const b = this.batches[id as EnemyId];

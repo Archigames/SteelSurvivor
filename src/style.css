@@ -45,9 +45,20 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; border: 1px soli
 .slot { width: 84px; padding: 7px 8px 8px; background: var(--plate); border-top: 3px solid var(--accent); }
 .slot span:first-child { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .slot.empty { border-top-color: var(--line); color: rgba(241, 234, 216, 0.5); }
-.toast { position: absolute; top: 96px; left: 50%; max-width: 90vw; padding: 8px 16px; background: var(--plate); font-size: 15px; font-weight: 600; opacity: 0; transform: translate(-50%, -8px); transition: opacity 0.2s, transform 0.2s; }
+.toast { position: absolute; top: 128px; left: 50%; max-width: 90vw; padding: 8px 16px; background: var(--plate); font-size: 15px; font-weight: 600; opacity: 0; transform: translate(-50%, -8px); transition: opacity 0.2s, transform 0.2s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .readout { position: absolute; top: 84px; left: 16px; margin: 0; padding: 9px 12px; background: var(--plate); font: 12px/1.55 ui-monospace, Consolas, Menlo, monospace; }
+
+.boss { width: min(520px, 60vw); margin-top: 8px; }
+.boss b { display: block; font: 700 19px/1.2 var(--display); }
+.boss .track { height: 13px; margin-top: 3px; }
+.boss .track i { background: #ff3b52; }
+.banner { position: absolute; inset: auto 0 17%; padding: 18px 0 20px; background: rgba(20, 8, 6, 0.8); text-align: center; opacity: 0; transform: scaleY(0.6); transition: opacity 0.2s, transform 0.2s; }
+.banner.show { opacity: 1; transform: none; }
+.banner strong { display: block; font: 700 68px/1 var(--display); color: #ff5a4a; }
+.banner span { font-size: 19px; }
+.won .panel { border-top-color: #35d99a; }
+.won h2 { font-size: 52px; color: #35d99a; }
 
 /* Test bench */
 .bench { position: absolute; top: 19px; right: 16px; width: 272px; display: none; padding: 10px; background: var(--plate); }
@@ -123,6 +134,6 @@ h1 { margin: 0; font: 700 clamp(56px, 7.4vw, 104px)/0.86 var(--display); max-wid
   .slot { width: 74px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .toast { transition: none; }
+  .toast, .banner { transition: none; }
   .screen .card { animation: none; }
 }

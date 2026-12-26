@@ -1,6 +1,7 @@
-import { MAX_RANK, RUN } from '../game/GameConfig';
+import { ENEMIES, MAX_RANK, RUN } from '../game/GameConfig';
 import type { ExperienceSystem } from '../progression/ExperienceSystem';
 import { formatTime, type RunStats } from '../progression/RunStats';
+import type { Enemy } from '../enemies/Enemy';
 import type { Tank } from '../player/Tank';
 import type { WeaponManager } from '../weapons/WeaponManager';
 import { h, hex, pips } from './dom';
@@ -20,6 +21,9 @@ export class HUD {
   private readonly health = h('div', 'bar health', [h('span', '', 'Armor'), h('div', 'track', [this.hpFill]), this.hpText]);
   private readonly weapons = h('div', 'weapons');
   private readonly vignette = h('div', 'vignette');
+  private readonly bossFill = h('i');
+  private readonly bossBar = h('div', 'boss', [h('b', '', ENEMIES.boss.name), h('div', 'track', [this.bossFill])]);
+  private readonly banner = h('div', 'banner');
   private readonly toast = h('div', 'toast');
   private readonly cache = new Map<string, string | number>();
   private toastTimer = 0;
@@ -29,7 +33,7 @@ export class HUD {
     this.root.append(
       this.vignette,
       h('div', 'xpbar', [this.xpFill]),
-      h('div', 'top', [this.timer, this.goal]),
+      h('div', 'top', [this.timer, this.goal, this.bossBar]),
       h('div', 'score', [
         h('div', '', [h('span', '', 'Kills'), this.kills]),
         h('div', '', [h('span', '', 'Level'), this.level]),
@@ -37,6 +41,7 @@ export class HUD {
       h('div', 'status', [this.health, this.dash]),
       this.weapons,
       this.toast,
+      this.banner,
     );
     this.toast.setAttribute('role', 'status');
   }
@@ -45,6 +50,12 @@ export class HUD {
     if (this.cache.get(key) === value) return false;
     this.cache.set(key, value);
     return true;
+  }
+
+  /** Large announcement across the screen, or null to remove it. */
+  announce(title: string | null, note = ''): void {
+    this.banner.replaceChildren(...(title ? [h('strong', '', title), h('span', '', note)] : []));
+    this.banner.classList.toggle('show', title !== null);
   }
 
   flashDamage(): void {
@@ -61,15 +72,16 @@ export class HUD {
     this.hurt = 0;
     this.toastTimer = 0;
     this.toast.classList.remove('show');
+    this.announce(null);
   }
 
-  update(dt: number, stats: RunStats, tank: Tank, weapons: WeaponManager, xp: ExperienceSystem): void {
+  update(dt: number, stats: RunStats, tank: Tank, weapons: WeaponManager, xp: ExperienceSystem, boss: Enemy | null): void {
     const { maxHealth, dashCooldown } = tank.stats;
     const second = Math.floor(stats.time);
     if (this.changed('time', second)) {
       this.timer.textContent = formatTime(stats.time);
       const left = RUN.bossSpawnTime - second;
-      this.goal.textContent = left > 0 ? `Final boss in ${formatTime(left)}` : 'Final boss due';
+      this.goal.textContent = left > 0 ? `Final boss in ${formatTime(left)}` : 'Destroy the boss to win';
     }
     if (this.changed('kills', stats.kills)) this.kills.textContent = String(stats.kills);
     // Levels that still wait for a choice do not count yet.
@@ -77,6 +89,11 @@ export class HUD {
     if (this.changed('level', level)) this.level.textContent = String(level);
     const filled = Math.round((xp.progress / xp.needed) * 200) / 200;
     if (this.changed('xp', filled)) this.xpFill.style.transform = `scaleX(${filled})`;
+    const bossHp = boss ? Math.ceil((boss.health / boss.maxHealth) * 500) / 500 : -1;
+    if (this.changed('boss', bossHp)) {
+      this.bossBar.hidden = !boss;
+      this.bossFill.style.transform = `scaleX(${Math.max(0, bossHp)})`;
+    }
     const hp = Math.ceil(tank.health);
     if (this.changed('hp', hp + maxHealth * 1000)) {
       this.hpFill.style.transform = `scaleX(${tank.health / maxHealth})`;

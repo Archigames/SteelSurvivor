@@ -23,7 +23,7 @@ class Projectile {
   life = 0;
   age = 0;
   damage = 0;
-  source: WeaponId = 'cannon';
+  source: WeaponId | null = 'cannon';
   blast = 0;
   pierce = 0;
   hits: number[] = [];

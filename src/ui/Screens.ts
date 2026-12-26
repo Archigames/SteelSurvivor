@@ -27,6 +27,7 @@ export class Screens {
   private readonly menu: HTMLElement;
   private readonly pause: HTMLElement;
   private readonly over: HTMLElement;
+  private readonly overTitle: HTMLElement;
   private readonly overStats = h('dl', 'stats');
   private readonly overWeapons = h('ul', 'loadout');
   private readonly result: HTMLElement;
@@ -48,6 +49,7 @@ export class Screens {
       this.controls(),
     ]);
     this.over = this.panel('Tank destroyed', [this.overStats, this.overWeapons, button('Restart run', 'primary', () => actions.restart())]);
+    this.overTitle = this.over.querySelector('h2')!;
     this.result = this.panel('Performance result', [this.resultStats, button('Back to a fresh run', 'primary', () => actions.restart())]);
     this.root.append(this.menu, this.pause, this.over, this.result);
     this.show('MENU');
@@ -79,16 +81,18 @@ export class Screens {
     if (state !== 'PAUSED') this.showingResult = false;
     this.menu.hidden = state !== 'MENU';
     this.pause.hidden = state !== 'PAUSED' || this.showingResult;
-    this.over.hidden = state !== 'GAME_OVER';
+    this.over.hidden = state !== 'GAME_OVER' && state !== 'VICTORY';
     this.result.hidden = !this.showingResult;
   }
 
-  fillRunEnd(stats: RunStats, level: number, weapons: WeaponManager): void {
+  fillRunEnd(won: boolean, stats: RunStats, level: number, weapons: WeaponManager, boss: string): void {
+    this.over.classList.toggle('won', won);
+    this.overTitle.textContent = won ? 'Victory' : 'Tank destroyed';
     this.fill(this.overStats, [
-      ['Survived', formatTime(stats.time)],
+      [won ? 'Finished in' : 'Survived', formatTime(stats.time)],
       ['Enemies destroyed', String(stats.kills)],
       ['Level', String(level)],
-      ['Final boss', 'Not reached'],
+      ['Final boss', boss],
     ]);
     const total = Math.max(1, [...stats.damage.values()].reduce((a, b) => a + b, 0));
     const list = [weapons.cannon, ...weapons.slots]

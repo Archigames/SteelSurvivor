@@ -17,6 +17,9 @@ export class Tank {
   stats: PlayerStats = computeStats(this.upgrades);
   health = PLAYER.maxHealth;
   invulnerable = 0;
+  private lastHit = 0;
+  /** Seconds of full protection, after a level-up and once the boss is dead. */
+  shield = 0;
   /** Test bench switch. */
   godMode = false;
   private marks = 0;
@@ -36,7 +39,7 @@ export class Tank {
     for (const id of VEHICLE_UPGRADE_IDS) this.model.setUpgrade(id, 0);
     this.applyUpgrades();
     this.health = this.stats.maxHealth;
-    this.invulnerable = 0;
+    this.invulnerable = this.shield = this.lastHit = 0;
     this.lean = this.roll = this.marks = 0;
     this.syncModel();
   }
@@ -61,15 +64,22 @@ export class Tank {
 
   /** Returns true if damage was taken. */
   hit(amount: number): boolean {
-    if (this.invulnerable > 0 || this.godMode || this.health <= 0) return false;
-    this.health = Math.max(0, this.health - amount * this.stats.damageTaken);
-    this.invulnerable = PLAYER.invulnerability;
+    if (this.shield > 0 || this.godMode || this.health <= 0) return false;
+    let taken = amount;
+    if (this.invulnerable > 0) {
+      // A scratch must not protect against a big hit: only the excess counts.
+      taken = amount - this.lastHit;
+      if (taken <= 0) return false;
+    } else this.invulnerable = PLAYER.invulnerability;
+    this.lastHit = amount;
+    this.health = Math.max(0, this.health - taken * this.stats.damageTaken);
     return true;
   }
 
   update(input: DriveInput, dt: number): void {
     const c = this.control;
     this.invulnerable = Math.max(0, this.invulnerable - dt);
+    this.shield = Math.max(0, this.shield - dt);
     const dashed = c.update(input, dt, this.collision);
     const fx = -Math.sin(c.yaw);
     const fz = -Math.cos(c.yaw);

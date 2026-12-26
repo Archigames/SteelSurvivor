@@ -2,9 +2,8 @@
 
 A 3D horde-survival game for desktop browsers. You drive a tank, and every weapon you gain is bolted onto it.
 
-**Current state: phases 1 to 4 of 7.** Driving, combat with one enemy type, six mounted weapons, level-ups and
-vehicle upgrades work. More enemy types, the final boss and sound come in later phases. See
-[IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+**Current state: phases 1 to 5 of 7.** A full 15-minute run works, from the first Grunt to the final boss, with
+victory and defeat. Sound and polish come next. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 ## Run it
 
@@ -15,7 +14,7 @@ npm install
 npm run dev      # play at http://localhost:5173
 npm run build    # type-check and build into dist/
 npm run preview  # serve the build
-npm test         # mount-fit, weapon, enemy, driving and level-up tests
+npm test         # mount-fit, weapon, enemy, boss, driving and level-up tests
 ```
 
 ## Controls
@@ -33,7 +32,8 @@ npm test         # mount-fit, weapon, enemy, driving and level-up tests
 With a controller: left stick or D-pad drives, A dashes and confirms, Start pauses. The keyboard uses tank
 steering, and the controller uses arcade steering: the tank heads where you push the stick.
 
-While the test bench is open, keys 1 to 7 hand out weapons and ranks directly.
+While the test bench is open, keys 1 to 7 hand out weapons and ranks directly. It also has buttons that call a
+Warden or skip straight to the boss.
 
 ## Weapons
 
@@ -48,6 +48,20 @@ All have three ranks, and each rank changes the model.
 | Tesla Coil | Lightning that jumps between enemies |
 | Mortar | Lobs shells into distant crowds |
 | Railgun | Charges, then cuts through the longest line it can find |
+
+## Enemies
+
+New types join as the run goes on. Red marks on the ground show where an attack will land.
+
+| Enemy | Behavior |
+|---|---|
+| Grunt | Walks at you in packs |
+| Runner | Fast and fragile |
+| Spitter | Keeps its distance and spits acid |
+| Exploder | Stops next to you and blows up. The blast also hurts other enemies |
+| Brute | Slow, very tough, hits hard |
+| Warden | Elite. Speeds up its allies and charges down a marked lane. Destroying it repairs 20 armor |
+| Scrap Titan | Final boss at 15:00. Shot volleys, a ground slam and a barrage. Faster below half health |
 
 ## Vehicle upgrades
 
@@ -69,6 +83,6 @@ Field Repairs restores 45 armor and only appears when the tank is damaged.
 
 - `src/game/GameConfig.ts`: every balancing number
 - `src/weapons/modules/`: one file per weapon, with its model and its attack
-- `src/enemies/`: swarm simulation, and rendering in one draw call per type
+- `src/enemies/`: swarm simulation, attacks (`behaviors.ts`), and rendering in one draw call per type
 - `src/player/`: driving, tank model, hardpoints, vehicle upgrades
 - `src/progression/`: XP, levels and which cards are offered

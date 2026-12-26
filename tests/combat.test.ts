@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CollisionWorld } from '../src/game/CollisionWorld';
 import { MAX_RANK, MOUNTED_WEAPONS, PLAYER, type WeaponId } from '../src/game/GameConfig';
+import { EnemyShots } from '../src/enemies/EnemyShots';
+import { Hazards } from '../src/enemies/Hazards';
 import { EnemyManager } from '../src/enemies/EnemyManager';
 import { TankController } from '../src/player/TankController';
 import { TankModel } from '../src/player/TankModel';
@@ -19,12 +21,12 @@ function arena() {
   const effects = new Effects(scene);
   let kills = 0;
   let contacts = 0;
-  const enemies = new EnemyManager(collision, effects, { onDamaged: () => {}, onKilled: () => kills++, onContact: () => contacts++ });
+  const enemies = new EnemyManager(collision, effects, { onDamaged: () => {}, onKilled: () => kills++, onAttack: () => contacts++, onRage: () => {} }, new EnemyShots(scene, effects), new Hazards(effects));
   const projectiles = new Projectiles(scene, enemies, effects);
   const model = new TankModel();
   scene.add(model.root);
   const weapons = new WeaponManager(model);
-  const tank = { x: 0, z: 0, yaw: 0 };
+  const tank = { x: 0, z: 0, yaw: 0, vx: 0, vz: 0 };
   const step = (only?: WeaponId) => {
     model.root.position.set(tank.x, 0, tank.z);
     model.root.rotation.y = tank.yaw;

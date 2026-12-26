@@ -6,8 +6,8 @@ export class RunStats {
   xp = 0;
   readonly damage = new Map<WeaponId, number>();
 
-  addDamage(source: WeaponId, amount: number): void {
-    this.damage.set(source, (this.damage.get(source) ?? 0) + amount);
+  addDamage(source: WeaponId | null, amount: number): void {
+    if (source) this.damage.set(source, (this.damage.get(source) ?? 0) + amount);
   }
 
   reset(): void {

@@ -6,6 +6,8 @@ import { clamp, damp } from '../utils/MathUtils';
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 4, 260);
   private readonly focus = new THREE.Vector3();
+  /** While set, the camera looks here instead of at the tank. */
+  spotlight: { x: number; z: number } | null = null;
   private zoom = 1;
   private zoomTarget = 1;
   private time = 0;
@@ -30,8 +32,10 @@ export class CameraRig {
 
   update(dt: number, x: number, z: number, vx: number, vz: number, trauma: number, menu: boolean): void {
     this.time += dt;
-    this.focus.x = damp(this.focus.x, x + vx * CAMERA.lookAhead, CAMERA.followRate, dt);
-    this.focus.z = damp(this.focus.z, z + vz * CAMERA.lookAhead, CAMERA.followRate, dt);
+    const s = this.spotlight;
+    const rate = s ? 3.5 : CAMERA.followRate;
+    this.focus.x = damp(this.focus.x, s ? s.x : x + vx * CAMERA.lookAhead, rate, dt);
+    this.focus.z = damp(this.focus.z, s ? s.z : z + vz * CAMERA.lookAhead, rate, dt);
     this.zoom = damp(this.zoom, this.zoomTarget, 10, dt);
     const pitch = THREE.MathUtils.degToRad(CAMERA.pitchDegrees);
     const d = CAMERA.distance * this.zoom;

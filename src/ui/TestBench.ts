@@ -12,6 +12,8 @@ export interface BenchActions {
   toggleSpawning(): boolean;
   spawnHorde(): void;
   skipMinute(): void;
+  callElite(): void;
+  callBoss(): void;
   benchmark(): void;
 }
 
@@ -45,6 +47,8 @@ export class TestBench {
         toggle('Stop spawns', () => actions.toggleSpawning()),
         button('Spawn 40', '', () => actions.spawnHorde()),
         button('Skip 1 minute', '', () => actions.skipMinute()),
+        button('Call a Warden', '', () => actions.callElite()),
+        button('Go to the boss', '', () => actions.callBoss()),
       ]),
       button('Run performance test (20 s)', 'wide', () => actions.benchmark()),
     );
